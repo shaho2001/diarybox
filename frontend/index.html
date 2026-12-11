@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="ckb" dir="rtl" data-theme="light">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>دیاری بۆکس</title>
+<meta name="description" content="دیاری بۆکس — دیاری گونجاو بدۆزەرەوە یان بۆکسی دیاری تایبەت بە خۆت دروست بکە و ڕاستەوخۆ بینێرە بۆ خۆشەویستەکانت.">
+<meta name="theme-color" content="#254235">
+<meta property="og:title" content="دیاری بۆکس">
+<meta property="og:description" content="دیاریەکی جیاواز، هەر جارێک.">
+<meta property="og:type" content="website">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%8E%81%3C/text%3E%3C/svg%3E">
+<script>
+  // Apply the saved theme before first paint (avoids a light→dark flash).
+  try { var t = localStorage.getItem('diaribox_theme'); if (t) document.documentElement.setAttribute('data-theme', t); } catch (e) {}
+</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header>
+  <div class="header-inner">
+    <div class="brand" role="link" tabindex="0" onclick="setView('home')" onkeydown="if(event.key==='Enter'){setView('home')}">
+      <div class="brand-seal">
+        <svg width="21" height="21" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 2L14.5 8H21L15.5 12L17.5 20L12 15.5L6.5 20L8.5 12L3 8H9.5L12 2Z" fill="#F2E4C7"/></svg>
+      </div>
+      <div>
+        <div class="brand-name">دیاری بۆکس</div>
+        <div class="brand-tag">دیاریەکی جیاواز، هەر جارێک</div>
+      </div>
+    </div>
+    <div class="header-right">
+      <button type="button" class="theme-toggle" id="themeToggle" onclick="toggleTheme()" title="ڕووکاری تاریک/ڕوون" aria-label="گۆڕینی ڕووکاری تاریک/ڕوون">🌓</button>
+      <div id="authArea"></div>
+    </div>
+  </div>
+</header>
+<main id="app" aria-live="polite"></main>
+<nav id="bottomNav" aria-label="ناڤیگەیشن"></nav>
+<div id="modalRoot"></div>
+<div id="toastRoot"></div>
+<noscript><div style="padding:30px; text-align:center;">بۆ بەکارهێنانی دیاری بۆکس پێویستە JavaScript چالاک بێت.</div></noscript>
+<script src="config.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

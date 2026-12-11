@@ -1,0 +1,296 @@
+const express = require('express');
+const fs = require('fs');
+const path = require('path');
+const { v4: uuid } = require('uuid');
+const db = require('../db/db');
+const { UPLOADS_DIR, ADMIN_EMAIL } = require('../config');
+const { requireAuth, requireAdmin } = require('../middleware/auth');
+const { rateLimit } = require('../middleware/rateLimit');
+const { imageUpload } = require('../middleware/upload');
+const { sendMail } = require('../utils/mailer');
+const { notify, notifyAllAdmins } = require('../utils/notify');
+const { str, int, bool, jsonArray } = require('../utils/validate');
+const { QUIZ_SIZES, quizPrice, applyDiscount } = require('../services/pricing');
+
+const router = express.Router();
+const upload = imageUpload({ maxMb: 5 });
+
+const STATUS_LABEL = { pending: 'چاوەڕوانە', approved: 'پەسەندکرا', rejected: 'ڕەتکرایەوە', canceled: 'هەڵوەشێنرایەوە' };
+const AI_IMAGE_RE = /^\/uploads\/ai-[0-9a-f-]{36}\.jpg$/;
+
+/** Attaches messages to a list of orders with a single query (no N+1). */
+function withMessages(orders) {
+  if (orders.length === 0) return [];
+  const ids = orders.map(o => o.id);
+  const rows = db.prepare(
+    `SELECT * FROM messages WHERE order_id IN (${ids.map(() => '?').join(',')}) ORDER BY created_at ASC`
+  ).all(...ids);
+  const byOrder = {};
+  rows.forEach(m => { (byOrder[m.order_id] = byOrder[m.order_id] || []).push(m); });
+  // latest payment attempt per order (so the customer can resume an unfinished FIB/Stripe payment)
+  const pays = db.prepare(
+    `SELECT * FROM payments WHERE order_id IN (${ids.map(() => '?').join(',')}) ORDER BY created_at ASC, rowid ASC`
+  ).all(...ids);
+  const lastPay = {};
+  pays.forEach(p => { lastPay[p.order_id] = p; });
+  return orders.map(o => ({
+    ...o, items: parseItems(o.items_json), messages: byOrder[o.id] || [], payment: paymentView(lastPay[o.id]),
+  }));
+}
+function paymentView(p) {
+  if (!p) return null;
+  let details = {};
+  try { details = p.details_json ? JSON.parse(p.details_json) : {}; } catch (e) { /* ignore */ }
+  return { id: p.id, provider: p.provider, status: p.status, amount: p.amount, created_at: p.created_at, paid_at: p.paid_at, details };
+}
+function parseItems(json) {
+  try { return json ? JSON.parse(json) : []; } catch (e) { return []; }
+}
+function getOrder(id) {
+  return db.prepare('SELECT * FROM orders WHERE id = ?').get(id);
+}
+function canAccess(order, user) {
+  return order && (order.user_id === user.id || user.role === 'admin');
+}
+function releaseDiscount(order) {
+  if (order.discount_code) {
+    db.prepare('UPDATE game_discount_codes SET used = 0 WHERE code = ? AND user_id = ?').run(order.discount_code, order.user_id);
+  }
+}
+
+// POST /api/orders  (create new order — quiz result or custom box)
+router.post(
+  '/',
+  requireAuth,
+  rateLimit({ name: 'orders', windowMs: 60 * 60 * 1000, max: 20 }),
+  upload.single('image'),
+  (req, res) => {
+    const body = req.body || {};
+    const type = body.type === 'quiz' || body.type === 'custom' ? body.type : null;
+    if (!type) return res.status(400).json({ error: 'invalid_type', message: 'جۆری داواکاری نادروستە.' });
+
+    let title;
+    let basePrice;
+    let itemsSnapshot = null;
+    const details = str(body.details, 2000);
+
+    if (type === 'custom') {
+      const ids = jsonArray(body.itemIds).map(String).slice(0, 50);
+      const items = ids.length
+        ? db.prepare(`SELECT id, label, price FROM box_items WHERE active = 1 AND id IN (${ids.map(() => '?').join(',')})`).all(...ids)
+        : [];
+      if (items.length === 0 && !details) {
+        return res.status(400).json({ error: 'empty_box', message: 'تکایە لانیکەم یەک ئایتم هەڵبژێرە یان تێبینی بنووسە.' });
+      }
+      basePrice = items.reduce((s, i) => s + i.price, 0);
+      title = items.map(i => i.label).join('، ') || 'بۆکسی تایبەت';
+      itemsSnapshot = JSON.stringify(items);
+    } else {
+      const sizeIdx = int(body.quizSize, 0, QUIZ_SIZES.length - 1, 1);
+      const budget = body.budgetOptionId
+        ? db.prepare('SELECT min_price, max_price FROM quiz_options WHERE id = ?').get(String(body.budgetOptionId))
+        : null;
+      basePrice = quizPrice(budget, sizeIdx);
+      title = str(body.title, 200) || QUIZ_SIZES[sizeIdx].label;
+    }
+
+    // Image: a directly uploaded file wins; otherwise only accept an AI image this server generated.
+    let imagePath = null;
+    if (req.file) {
+      imagePath = `/uploads/${req.file.filename}`;
+    } else if (typeof body.aiImagePath === 'string' && AI_IMAGE_RE.test(body.aiImagePath)
+      && fs.existsSync(path.join(UPLOADS_DIR, path.basename(body.aiImagePath)))) {
+      imagePath = body.aiImagePath;
+    }
+
+    const forOther = bool(body.forOther);
+    const recipientName = forOther ? str(body.recipientName, 80) : null;
+    if (forOther && !recipientName) {
+      return res.status(400).json({ error: 'missing_recipient', message: 'تکایە ناوی وەرگر بنووسە.' });
+    }
+
+    const id = uuid();
+    const created = db.tx(() => {
+      let finalPrice = basePrice;
+      let appliedCode = null;
+      if (body.discountCode) {
+        const code = db.prepare('SELECT * FROM game_discount_codes WHERE code = ? AND user_id = ? AND used = 0')
+          .get(String(body.discountCode), req.user.id);
+        if (code) {
+          finalPrice = applyDiscount(basePrice, code.percent);
+          db.prepare('UPDATE game_discount_codes SET used = 1 WHERE id = ?').run(code.id);
+          appliedCode = code.code;
+        }
+      }
+      db.prepare(
+        `INSERT INTO orders (id, user_id, type, title, details, image_path, price, original_price, discount_code,
+           items_json, for_other, recipient_name, recipient_phone, recipient_address)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).run(
+        id, req.user.id, type, title, details, imagePath, finalPrice, appliedCode ? basePrice : null, appliedCode,
+        itemsSnapshot, forOther ? 1 : 0, recipientName,
+        forOther ? str(body.recipientPhone, 30) : null, forOther ? str(body.recipientAddress, 300) : null
+      );
+      return getOrder(id);
+    });
+
+    if (ADMIN_EMAIL) {
+      sendMail(
+        ADMIN_EMAIL,
+        'داواکاریەکی نوێ لە دیاری بۆکس',
+        `داواکاریەکی نوێ هات لەلایەن ${req.user.name} (${req.user.email}).\nناونیشان: ${title}\nنرخ: ${created.price.toLocaleString()} د.ع\nتکایە بەشی بەڕێوەبردن بپشکنە.`
+      ).catch(() => {});
+    }
+    notifyAllAdmins('داواکاریەکی نوێ هات', `${req.user.name} داواکاریەکی نوێی کرد: ${title}`, `/orders/${id}`);
+
+    res.status(201).json({ order: withMessages([created])[0] });
+  }
+);
+
+// GET /api/orders/mine  (customer's own orders)
+router.get('/mine', requireAuth, (req, res) => {
+  const orders = db.prepare('SELECT * FROM orders WHERE user_id = ? ORDER BY created_at DESC, rowid DESC').all(req.user.id);
+  res.json({ orders: withMessages(orders) });
+});
+
+// GET /api/orders  (admin: all orders, optional ?status=&q=)
+router.get('/', requireAuth, requireAdmin, (req, res) => {
+  const where = [];
+  const params = [];
+  if (STATUS_LABEL[req.query.status]) { where.push('o.status = ?'); params.push(req.query.status); }
+  const q = str(req.query.q, 100);
+  if (q) {
+    where.push('(o.title LIKE ? OR u.name LIKE ? OR u.email LIKE ? OR u.phone LIKE ? OR o.recipient_name LIKE ?)');
+    const like = `%${q}%`;
+    params.push(like, like, like, like, like);
+  }
+  const rows = db.prepare(
+    `SELECT o.*, u.name as owner_name, u.email as owner_email, u.phone as owner_phone, u.address as owner_address
+     FROM orders o JOIN users u ON u.id = o.user_id
+     ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
+     ORDER BY o.created_at DESC, o.rowid DESC LIMIT 500`
+  ).all(...params);
+  res.json({ orders: withMessages(rows) });
+});
+
+// PATCH /api/orders/:id/status  (admin: approve / reject / back to pending)
+router.patch('/:id/status', requireAuth, requireAdmin, (req, res) => {
+  const { status } = req.body || {};
+  if (!['approved', 'rejected', 'pending'].includes(status)) {
+    return res.status(400).json({ error: 'invalid_status' });
+  }
+  const order = getOrder(req.params.id);
+  if (!order) return res.status(404).json({ error: 'not_found' });
+  if (order.status === 'canceled') {
+    return res.status(400).json({ error: 'order_canceled', message: 'ئەم داواکاریە لەلایەن کڕیارەوە هەڵوەشێنراوەتەوە.' });
+  }
+  if (order.status === status) return res.json({ order: withMessages([order])[0] });
+  if (order.payment_status === 'paid' && status !== 'approved') {
+    return res.status(400).json({ error: 'already_paid', message: 'پارەی ئەم داواکاریە دراوە؛ سەرەتا پارەکە بگەڕێنەوە بۆ کڕیار.' });
+  }
+
+  db.tx(() => {
+    db.prepare("UPDATE orders SET status = ?, updated_at = datetime('now') WHERE id = ?").run(status, order.id);
+    // A rejected order gives the customer's game discount code back.
+    if (status === 'rejected') releaseDiscount(order);
+    if (order.status === 'rejected' && order.discount_code) {
+      db.prepare('UPDATE game_discount_codes SET used = 1 WHERE code = ? AND user_id = ?').run(order.discount_code, order.user_id);
+    }
+  });
+
+  const owner = db.prepare('SELECT * FROM users WHERE id = ?').get(order.user_id);
+  if (owner) {
+    const label = STATUS_LABEL[status];
+    const payHint = status === 'approved' ? ' ئێستا دەتوانیت پارەکەی بدەیت.' : '';
+    sendMail(
+      owner.email,
+      `داواکاریەکەت ${label} — دیاری بۆکس`,
+      `سڵاو ${owner.name}،\nداواکاریەکەت "${order.title}" ${label}.${payHint}\nسوپاس بۆ متمانەت بە دیاری بۆکس.`
+    ).catch(() => {});
+    notify(owner.id, `داواکاریەکەت ${label}`, `داواکاریەکەت "${order.title}" ${label}.${payHint}`, `/orders/${order.id}`);
+  }
+  res.json({ order: withMessages([getOrder(order.id)])[0] });
+});
+
+// PATCH /api/orders/:id/delivered  (admin: mark delivered / not delivered)
+router.patch('/:id/delivered', requireAuth, requireAdmin, (req, res) => {
+  const order = getOrder(req.params.id);
+  if (!order) return res.status(404).json({ error: 'not_found' });
+  if (order.status !== 'approved') {
+    return res.status(400).json({ error: 'not_approved', message: 'تەنها داواکاری پەسەندکراو دەتوانرێت وەک گەیشتوو نیشان بکرێت.' });
+  }
+  const val = bool((req.body || {}).delivered) ? 1 : 0;
+  db.prepare("UPDATE orders SET delivered = ?, delivered_at = ?, updated_at = datetime('now') WHERE id = ?")
+    .run(val, val ? new Date().toISOString() : null, order.id);
+  if (val) {
+    notify(order.user_id, 'دیاریەکەت گەیشت 🎁', `داواکاریەکەت "${order.title}" بە دەستت گەیشت. سوپاس بۆ متمانەت!`, `/orders/${order.id}`);
+  }
+  res.json({ order: withMessages([getOrder(order.id)])[0] });
+});
+
+// PATCH /api/orders/:id/paid  (admin: record a payment collected by hand, e.g. cash on delivery)
+router.patch('/:id/paid', requireAuth, requireAdmin, (req, res) => {
+  const order = getOrder(req.params.id);
+  if (!order) return res.status(404).json({ error: 'not_found' });
+  if (order.status !== 'approved') {
+    return res.status(400).json({ error: 'not_approved', message: 'تەنها داواکاری پەسەندکراو دەتوانرێت وەک پارەدراو نیشان بکرێت.' });
+  }
+  if (order.payment_status === 'paid') return res.json({ order: withMessages([order])[0] });
+  const { markPaid } = require('./payments');
+  let p = db.prepare("SELECT * FROM payments WHERE order_id = ? AND provider = 'cod' AND status = 'pending' ORDER BY created_at DESC LIMIT 1").get(order.id);
+  if (!p) {
+    const id = uuid();
+    db.prepare("INSERT INTO payments (id, order_id, user_id, provider, status, amount) VALUES (?,?,?, 'cod', 'pending', ?)")
+      .run(id, order.id, order.user_id, order.price);
+    p = { id };
+  }
+  markPaid(p.id);
+  res.json({ order: withMessages([getOrder(order.id)])[0] });
+});
+
+// POST /api/orders/:id/cancel  (owner: cancel own pending order)
+router.post('/:id/cancel', requireAuth, (req, res) => {
+  const order = getOrder(req.params.id);
+  if (!order || order.user_id !== req.user.id) return res.status(404).json({ error: 'not_found' });
+  if (order.status !== 'pending') {
+    return res.status(400).json({ error: 'not_cancelable', message: 'تەنها داواکاری چاوەڕوان دەتوانرێت هەڵبوەشێنرێتەوە.' });
+  }
+  db.tx(() => {
+    db.prepare("UPDATE orders SET status = 'canceled', updated_at = datetime('now') WHERE id = ?").run(order.id);
+    releaseDiscount(order);
+  });
+  notifyAllAdmins('داواکاریەک هەڵوەشێنرایەوە', `${req.user.name} داواکاری "${order.title}"ی هەڵوەشاندەوە.`, `/orders/${order.id}`);
+  res.json({ order: withMessages([getOrder(order.id)])[0] });
+});
+
+// GET /api/orders/:id  (owner or admin)
+router.get('/:id', requireAuth, (req, res) => {
+  const order = getOrder(req.params.id);
+  if (!order) return res.status(404).json({ error: 'not_found' });
+  if (!canAccess(order, req.user)) return res.status(403).json({ error: 'forbidden' });
+  res.json({ order: withMessages([order])[0] });
+});
+
+// POST /api/orders/:id/messages  (owner or admin — chat)
+router.post('/:id/messages', requireAuth, rateLimit({ name: 'chat', windowMs: 60 * 1000, max: 20 }), (req, res) => {
+  const text = str((req.body || {}).text, 2000);
+  if (!text) return res.status(400).json({ error: 'empty_message', message: 'پەیامەکە بەتاڵە.' });
+  const order = getOrder(req.params.id);
+  if (!order) return res.status(404).json({ error: 'not_found' });
+  if (!canAccess(order, req.user)) return res.status(403).json({ error: 'forbidden' });
+
+  const senderRole = req.user.role === 'admin' && order.user_id !== req.user.id ? 'admin' : 'user';
+  db.prepare('INSERT INTO messages (id, order_id, sender_role, sender_name, text) VALUES (?, ?, ?, ?, ?)')
+    .run(uuid(), order.id, senderRole, req.user.name, text);
+
+  const preview = text.length > 120 ? text.slice(0, 120) + '…' : text;
+  if (senderRole === 'admin') {
+    notify(order.user_id, 'نامەیەکی نوێ لە بەڕێوەبەر', `${req.user.name}: ${preview}`, `/orders/${order.id}`);
+  } else {
+    notifyAllAdmins('نامەیەکی نوێ لە کڕیار', `${req.user.name}: ${preview}`, `/orders/${order.id}`);
+  }
+  const messages = db.prepare('SELECT * FROM messages WHERE order_id = ? ORDER BY created_at ASC').all(order.id);
+  res.status(201).json({ messages });
+});
+
+module.exports = router;

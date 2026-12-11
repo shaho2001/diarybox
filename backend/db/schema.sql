@@ -1,0 +1,242 @@
+CREATE TABLE IF NOT EXISTS users (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  email TEXT UNIQUE NOT NULL,
+  password_hash TEXT NOT NULL,
+  phone TEXT,
+  address TEXT,
+  role TEXT NOT NULL DEFAULT 'customer',
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS orders (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  type TEXT NOT NULL,               -- 'quiz' or 'custom'
+  title TEXT NOT NULL,
+  details TEXT,
+  image_path TEXT,
+  price INTEGER DEFAULT 0,
+  for_other INTEGER NOT NULL DEFAULT 0,
+  recipient_name TEXT,
+  recipient_phone TEXT,
+  recipient_address TEXT,
+  status TEXT NOT NULL DEFAULT 'pending',  -- 'pending' | 'approved' | 'rejected'
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  FOREIGN KEY (user_id) REFERENCES users(id)
+);
+
+CREATE TABLE IF NOT EXISTS messages (
+  id TEXT PRIMARY KEY,
+  order_id TEXT NOT NULL,
+  sender_role TEXT NOT NULL,  -- 'user' or 'admin'
+  sender_name TEXT,
+  text TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  FOREIGN KEY (order_id) REFERENCES orders(id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_orders_user ON orders(user_id);
+CREATE INDEX IF NOT EXISTS idx_messages_order ON messages(order_id);
+
+-- ===================== Phase 3: admin-manageable content =====================
+
+CREATE TABLE IF NOT EXISTS quiz_questions (
+  id TEXT PRIMARY KEY,
+  key TEXT NOT NULL,              -- 'occasion' | 'relation' | 'budget' | 'style' | 'color' | custom
+  title TEXT NOT NULL,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  active INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE TABLE IF NOT EXISTS quiz_options (
+  id TEXT PRIMARY KEY,
+  question_id TEXT NOT NULL,
+  label TEXT NOT NULL,
+  min_price INTEGER,               -- used when question key = 'budget'
+  max_price INTEGER,               -- used when question key = 'budget'
+  color_hex TEXT,                  -- used when question key = 'style'
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  FOREIGN KEY (question_id) REFERENCES quiz_questions(id)
+);
+
+CREATE TABLE IF NOT EXISTS box_items (
+  id TEXT PRIMARY KEY,
+  label TEXT NOT NULL,
+  price INTEGER NOT NULL DEFAULT 0,
+  active INTEGER NOT NULL DEFAULT 1,
+  sort_order INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS templates (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  price_label TEXT NOT NULL,        -- display text e.g. "75,000 - 120,000"
+  color_hex TEXT NOT NULL DEFAULT '#254235',
+  items_json TEXT NOT NULL DEFAULT '[]',  -- JSON array of box_item ids
+  active INTEGER NOT NULL DEFAULT 1,
+  sort_order INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS wishlist (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  template_id TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  FOREIGN KEY (user_id) REFERENCES users(id),
+  FOREIGN KEY (template_id) REFERENCES templates(id)
+);
+
+CREATE TABLE IF NOT EXISTS notifications (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  body TEXT,
+  link TEXT,
+  read INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  FOREIGN KEY (user_id) REFERENCES users(id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_wishlist_user ON wishlist(user_id);
+CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id);
+CREATE INDEX IF NOT EXISTS idx_quiz_options_q ON quiz_options(question_id);
+
+-- ===================== Phase 5: community feed (posts) =====================
+
+CREATE TABLE IF NOT EXISTS posts (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  text TEXT,
+  image_path TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  FOREIGN KEY (user_id) REFERENCES users(id)
+);
+
+CREATE TABLE IF NOT EXISTS post_reactions (
+  id TEXT PRIMARY KEY,
+  post_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  emoji TEXT NOT NULL DEFAULT '❤️',
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  FOREIGN KEY (post_id) REFERENCES posts(id),
+  FOREIGN KEY (user_id) REFERENCES users(id),
+  UNIQUE(post_id, user_id)
+);
+
+CREATE TABLE IF NOT EXISTS post_comments (
+  id TEXT PRIMARY KEY,
+  post_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  text TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  FOREIGN KEY (post_id) REFERENCES posts(id),
+  FOREIGN KEY (user_id) REFERENCES users(id)
+);
+
+CREATE TABLE IF NOT EXISTS post_saves (
+  id TEXT PRIMARY KEY,
+  post_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  FOREIGN KEY (post_id) REFERENCES posts(id),
+  FOREIGN KEY (user_id) REFERENCES users(id),
+  UNIQUE(post_id, user_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_posts_user ON posts(user_id);
+CREATE INDEX IF NOT EXISTS idx_post_reactions_post ON post_reactions(post_id);
+CREATE INDEX IF NOT EXISTS idx_post_comments_post ON post_comments(post_id);
+CREATE INDEX IF NOT EXISTS idx_post_saves_user ON post_saves(user_id);
+
+-- ===================== Phase 7: daily live quiz game =====================
+
+CREATE TABLE IF NOT EXISTS game_questions (
+  id TEXT PRIMARY KEY,
+  text TEXT NOT NULL,
+  options_json TEXT NOT NULL,      -- JSON array of option strings
+  correct_index INTEGER NOT NULL,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  active INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE TABLE IF NOT EXISTS game_sessions (
+  id TEXT PRIMARY KEY,
+  status TEXT NOT NULL DEFAULT 'scheduled',   -- scheduled | live | finished | canceled
+  scheduled_at TEXT NOT NULL,
+  started_at TEXT,
+  finished_at TEXT,
+  question_ids_json TEXT NOT NULL DEFAULT '[]', -- snapshot of game_question ids in order
+  current_question_idx INTEGER NOT NULL DEFAULT -1,
+  question_started_at TEXT,
+  question_duration_seconds INTEGER NOT NULL DEFAULT 30,
+  discount_percent INTEGER NOT NULL DEFAULT 50,
+  winner_user_id TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS game_participants (
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  eliminated INTEGER NOT NULL DEFAULT 0,
+  eliminated_at_question INTEGER,
+  joined_at TEXT NOT NULL DEFAULT (datetime('now')),
+  FOREIGN KEY (session_id) REFERENCES game_sessions(id),
+  FOREIGN KEY (user_id) REFERENCES users(id),
+  UNIQUE(session_id, user_id)
+);
+
+CREATE TABLE IF NOT EXISTS game_answers (
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  question_idx INTEGER NOT NULL,
+  option_idx INTEGER,
+  correct INTEGER NOT NULL DEFAULT 0,
+  answered_at TEXT NOT NULL DEFAULT (datetime('now')),
+  FOREIGN KEY (session_id) REFERENCES game_sessions(id),
+  UNIQUE(session_id, user_id, question_idx)
+);
+
+CREATE TABLE IF NOT EXISTS game_discount_codes (
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  code TEXT NOT NULL UNIQUE,
+  percent INTEGER NOT NULL DEFAULT 50,
+  used INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  FOREIGN KEY (session_id) REFERENCES game_sessions(id),
+  FOREIGN KEY (user_id) REFERENCES users(id)
+);
+
+CREATE TABLE IF NOT EXISTS game_settings (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  enabled INTEGER NOT NULL DEFAULT 1,
+  daily_time TEXT NOT NULL DEFAULT '20:00',        -- HH:MM, server local time
+  question_duration_seconds INTEGER NOT NULL DEFAULT 30,
+  discount_percent INTEGER NOT NULL DEFAULT 50
+);
+
+CREATE INDEX IF NOT EXISTS idx_game_participants_session ON game_participants(session_id);
+CREATE INDEX IF NOT EXISTS idx_game_answers_session ON game_answers(session_id);
+
+-- ===================== Phase 8: online payments =====================
+
+CREATE TABLE IF NOT EXISTS payments (
+  id TEXT PRIMARY KEY,
+  order_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  provider TEXT NOT NULL,                  -- 'cod' | 'fib' | 'stripe' | 'test'
+  status TEXT NOT NULL DEFAULT 'pending',  -- 'pending' | 'paid' | 'failed' | 'canceled'
+  amount INTEGER NOT NULL,                 -- always in IQD
+  external_id TEXT,                        -- FIB paymentId / Stripe session id
+  details_json TEXT,                       -- QR code, readable code, checkout url, ...
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  paid_at TEXT,
+  FOREIGN KEY (order_id) REFERENCES orders(id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_payments_order ON payments(order_id);
+CREATE INDEX IF NOT EXISTS idx_payments_external ON payments(external_id);
