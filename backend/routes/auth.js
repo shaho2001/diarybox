@@ -122,13 +122,12 @@ router.post('/login', loginLimiter, wrap(async (req, res) => {
 }));
 
 // GET /api/auth/providers — which sign-in methods are switched on (public client ids only)
-router.get('/providers', (req, res) => {
-  res.json({
-    google: social.googleClientId(),
-    facebook: social.facebookAppId(),
-    phoneVerification: phoneVerify.mode(),
-  });
+const providersData = () => ({
+  google: social.googleClientId(),
+  facebook: social.facebookAppId(),
+  phoneVerification: phoneVerify.mode(),
 });
+router.get('/providers', (req, res) => res.json(providersData()));
 
 const socialLimiter = rateLimit({ name: 'social', windowMs: 15 * 60 * 1000, max: 30, key: req => req.ip });
 
@@ -315,3 +314,5 @@ router.post('/me/avatar', requireAuth, uploadAvatar.single('avatar'), (req, res)
 });
 
 module.exports = router;
+module.exports.publicUser = publicUser;
+module.exports.providersData = providersData;

@@ -46,13 +46,19 @@ app.use('/uploads', express.static(config.UPLOADS_DIR, {
 app.get('/api/health', (req, res) => {
   try {
     db.prepare('SELECT 1').get();
-    res.json({ ok: true, uptime: Math.round(process.uptime()), time: new Date().toISOString() });
+    const b = require('./services/backup').status();
+    res.json({
+      ok: true, uptime: Math.round(process.uptime()), time: new Date().toISOString(),
+      // no details (bucket names, errors) on this public endpoint
+      backup: b.enabled ? { ready: b.ready, lastBackupAt: b.lastBackupAt, ok: !b.lastError } : null,
+    });
   } catch (e) {
     res.status(503).json({ ok: false });
   }
 });
 
 app.use('/api/auth', require('./routes/auth'));
+app.use('/api/bootstrap', require('./routes/bootstrap'));
 app.use('/api/orders', require('./routes/orders'));
 app.use('/api/users', require('./routes/users'));
 app.use('/api/admin', require('./routes/admin'));

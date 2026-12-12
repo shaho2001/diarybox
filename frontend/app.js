@@ -62,7 +62,36 @@ let state = {
 const API_BASE = (typeof window.API_BASE === 'string') ? window.API_BASE.replace(/\/$/, '') : 'http://localhost:4000';
 
 /* ============ api helper ============ */
+/**
+ * Phone photos are often 3–10 MB. They are scaled down to at most 1600 px before upload, which makes
+ * posting fast and every feed/store image load much faster. Anything that can't be shrunk is sent as is.
+ */
+async function shrinkImage(file, maxSide = 1600, quality = 0.84) {
+  if (!(file instanceof File) || !/^image\/(jpeg|png|webp)$/.test(file.type) || file.size < 300 * 1024 || !window.createImageBitmap) return file;
+  try {
+    const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
+    const scale = Math.min(1, maxSide / Math.max(bmp.width, bmp.height));
+    const w = Math.max(1, Math.round(bmp.width * scale)), h = Math.max(1, Math.round(bmp.height * scale));
+    const c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    c.getContext('2d').drawImage(bmp, 0, 0, w, h);
+    if (bmp.close) bmp.close();
+    const toBlob = type => new Promise(r => c.toBlob(r, type, quality));
+    // JPEG stays JPEG; PNG/WebP become WebP (keeps transparency) when the browser can encode it
+    let blob = await toBlob(file.type === 'image/jpeg' ? 'image/jpeg' : 'image/webp');
+    if (!blob || (file.type !== 'image/jpeg' && blob.type !== 'image/webp')) return file;
+    if (blob.size >= file.size) return file;
+    const ext = blob.type === 'image/jpeg' ? '.jpg' : '.webp';
+    return new File([blob], (file.name || 'image').replace(/\.[^.]+$/, '') + ext, { type: blob.type });
+  } catch (e) { return file; }
+}
+
 async function api(path, { method = 'GET', body, isForm = false } = {}) {
+  if (isForm && body instanceof FormData) {
+    for (const [k, v] of Array.from(body.entries())) {
+      if (v instanceof File) { const small = await shrinkImage(v); if (small !== v) body.set(k, small, small.name); }
+    }
+  }
   const headers = {};
   if (!isForm && body !== undefined) headers['Content-Type'] = 'application/json';
   if (state.token) headers['Authorization'] = `Bearer ${state.token}`;
@@ -261,9 +290,63 @@ function render() {
   const changed = state._renderedKey !== key;
   state._renderedKey = key;
   app.classList.toggle('no-anim', !changed);
-  app.innerHTML = `<div class="${changed ? 'view-enter' : ''}">${html}</div>`;
+  const wrapped = `<div class="${changed ? 'view-enter' : ''}">${html}</div>`;
+  // A new screen is built fresh; a refresh of the same screen is patched in place, so images don't
+  // reload, nothing flickers, and scroll position, focus and half-typed text are kept.
+  if (changed || !app.firstElementChild) app.innerHTML = wrapped;
+  else morphHtml(app, wrapped);
   setupReveal(changed);
   if (state.view === 'home') watchFeedMore();
+}
+
+/* ---------- in-place DOM updates ---------- */
+/** Sets an element's content, touching the DOM only where something changed. */
+function setHtml(el, html) {
+  if (el._html === html) return;
+  if (el._html === undefined || !html) el.innerHTML = html; else morphHtml(el, html);
+  el._html = html;
+}
+const morphTpl = document.createElement('template');
+function morphHtml(container, html) {
+  morphTpl.innerHTML = html;
+  morphChildren(container, morphTpl.content);
+}
+function nodeKey(n) { return n.nodeType === 1 ? (n.getAttribute('data-key') || n.id || null) : null; }
+function sameNode(a, b) { return a.nodeType === b.nodeType && a.nodeName === b.nodeName && nodeKey(a) === nodeKey(b); }
+function morphChildren(from, to) {
+  let f = from.firstChild;
+  let t = to.firstChild;
+  while (t) {
+    const nextT = t.nextSibling;
+    if (!f) { from.appendChild(t); t = nextT; continue; }
+    if (sameNode(f, t)) { morphNode(f, t); f = f.nextSibling; t = nextT; continue; }
+    const key = nodeKey(t);
+    let match = null;
+    if (key) for (let c = f.nextSibling; c; c = c.nextSibling) { if (nodeKey(c) === key && c.nodeName === t.nodeName) { match = c; break; } }
+    if (match) { from.insertBefore(match, f); morphNode(match, t); }
+    else from.insertBefore(t, f);
+    t = nextT;
+  }
+  while (f) { const n = f.nextSibling; from.removeChild(f); f = n; }
+}
+function morphNode(f, t) {
+  if (f.nodeType !== 1) { if (f.nodeValue !== t.nodeValue) f.nodeValue = t.nodeValue; return; }
+  // unchanged parts (most of the page on a refresh) are skipped in one fast native check;
+  // form fields are always looked at, since their typed value isn't part of that check
+  if (!f.querySelector('input, textarea, select') && f.nodeName !== 'INPUT' && f.nodeName !== 'TEXTAREA' && f.isEqualNode(t)) return;
+  for (const a of Array.from(f.attributes)) if (!t.hasAttribute(a.name)) f.removeAttribute(a.name);
+  for (const a of Array.from(t.attributes)) if (f.getAttribute(a.name) !== a.value) f.setAttribute(a.name, a.value);
+  const tag = f.nodeName;
+  const focused = f === document.activeElement;
+  if (tag === 'INPUT') {
+    if (f.type === 'file') return;                       // keeps the chosen file
+    if (!focused && f.value !== t.value) f.value = t.value;
+    if (f.checked !== t.checked) f.checked = t.checked;
+    return;
+  }
+  if (tag === 'TEXTAREA') { if (!focused && f.value !== t.value) f.value = t.value; return; }
+  morphChildren(f, t);
+  if (tag === 'SELECT' && !focused && f.value !== t.value) f.value = t.value;
 }
 
 /** Fades sections in as they scroll into view (only on a fresh screen, not on data refreshes). */
@@ -281,22 +364,22 @@ function setupReveal(fresh) {
 
 function renderHeader() {
   const authArea = document.getElementById('authArea');
-  if (!state.user) { authArea.innerHTML = ''; return; }
+  if (!state.user) { setHtml(authArea, ''); return; }
   const n = state.unreadCount;
-  authArea.innerHTML = `
+  setHtml(authArea, `
     <button type="button" class="icon-btn" onclick="setView('notifications')" aria-label="ئاگەداری و داواکاریەکان${n ? ` (${n})` : ''}" title="ئاگەداری و داواکاریەکان">
       ${navIcon('bell')}${n > 0 ? `<span class="hdr-count num">${n > 99 ? '99+' : n}</span>` : ''}
     </button>
     <button type="button" class="icon-btn avatar-btn" onclick="setView('profile')" aria-label="پڕۆفایل" title="${escapeHtml(state.user.name)}">
       ${avatarHtml(state.user.avatar_path, 38)}
-    </button>`;
+    </button>`);
 }
 
 const DOCK_VIEWS = ['home', 'stores', 'store', 'game'];
 const CREATE_VIEWS = ['quiz', 'quizResult', 'builder'];
 function renderNav() {
   const bar = document.getElementById('bottomNav');
-  if (!state.user || state.user.needs_phone || state.phoneChange) { bar.innerHTML = ''; bar.style.display = 'none'; return; }
+  if (!state.user || state.user.needs_phone || state.phoneChange) { setHtml(bar, ''); bar.style.display = 'none'; return; }
   bar.style.display = '';
   bar.className = 'bottom-nav';
   const gameLive = state.gameSession && state.gameSession.status === 'live';
@@ -305,13 +388,13 @@ function renderNav() {
     <button type="button" class="bn-item ${active ? 'active' : ''}" aria-label="${label}" ${active ? 'aria-current="page"' : ''} onclick="${action}">
       ${active ? '<div class="bn-pill"></div>' : ''}${navIcon(icon)}${extra}<span>${label}</span>
     </button>`;
-  bar.innerHTML = [
+  setHtml(bar, [
     item('home', 'home', 'سەرەکی', "setView('home')", state.view === 'home'),
     item('stores', 'store', 'فرۆشگاکان', "setView('stores')", state.view === 'stores' || state.view === 'store'),
     `<button type="button" class="bn-fab ${CREATE_VIEWS.includes(state.view) ? 'active' : ''}" aria-label="دیاری نوێ" onclick="openCreateSheet()">${navIcon('gift')}</button>`,
     item('game', 'game', 'یاری', "setView('game')", state.view === 'game', gameLive ? '<div class="bell-dot"></div>' : ''),
     item('more', 'more', 'زیاتر', 'openMoreSheet()', moreActive),
-  ].join('');
+  ].join(''));
 }
 
 /* ---------- bottom sheets ---------- */
@@ -489,6 +572,7 @@ function finishLogin(data) {
 }
 
 function logout(expired = false) {
+  try { localStorage.removeItem(BOOT_CACHE); localStorage.removeItem(FEED_CACHE); } catch (e) { /* ignore */ }
   stopNotifPolling();
   stopGamePolling();
   stopChatPolling();
@@ -651,12 +735,19 @@ async function loadWishlist() {
 
 async function toggleWishlist(templateId) {
   const saved = state.wishlistIds.has(templateId);
+  // flip the heart at once, then tell the server
+  if (saved) state.wishlistIds.delete(templateId); else state.wishlistIds.add(templateId);
+  render();
+  toast(saved ? 'لابرا لە دڵخوازەکانت' : 'زیادکرا بۆ دڵخوازەکانت 💛');
   try {
     if (saved) await api(`/wishlist/${encodeURIComponent(templateId)}`, { method: 'DELETE' });
     else await api('/wishlist', { method: 'POST', body: { templateId } });
-    toast(saved ? 'لابرا لە دڵخوازەکانت' : 'زیادکرا بۆ دڵخوازەکانت 💛');
-    await loadWishlist();
-  } catch (e) { toast(e.message, 'error'); }
+  } catch (e) {
+    if (saved) state.wishlistIds.add(templateId); else state.wishlistIds.delete(templateId);
+    render();
+    toast(e.message, 'error');
+  }
+  loadWishlist();
 }
 
 function startFromTemplate(t) {
@@ -820,6 +911,8 @@ function onBuilderImage(input) {
 /** Client-side pre-check (the server enforces the same rules). */
 function validImageFile(f, maxMb = 5) {
   if (!/^image\/(jpeg|png|webp|gif)$/.test(f.type)) { toast('تەنها وێنەی JPG، PNG، WEBP یان GIF ڕێگەپێدراوە.', 'error'); return false; }
+  // photos are shrunk before upload, so big camera pictures are fine; GIFs are sent as they are
+  if (f.type !== 'image/gif' && window.createImageBitmap) maxMb = Math.max(maxMb, 30);
   if (f.size > maxMb * 1024 * 1024) { toast(`قەبارەی وێنەکە نابێت لە ${maxMb}MB زیاتر بێت.`, 'error'); return false; }
   return true;
 }
@@ -1406,7 +1499,10 @@ async function loadFeed() {
       state.feedTab === 'saved' ? Promise.resolve(null) : api('/posts/status/mine'),
     ]);
     if (state.feedTab === 'saved') state.feedSavedPosts = feedData.posts;
-    else { state.feedPosts = feedData.posts; state.feedHasMore = !!feedData.hasMore; state.feedPostedToday = statusData.postedToday; state.feedLoaded = true; }
+    else {
+      state.feedPosts = feedData.posts; state.feedHasMore = !!feedData.hasMore; state.feedPostedToday = statusData.postedToday; state.feedLoaded = true;
+      saveCache(FEED_CACHE, { posts: feedData.posts.slice(0, 10), hasMore: true });
+    }
     if (state.view === 'feed' || state.view === 'home') render();
   } catch (e) { toast(e.message, 'error'); }
 }
@@ -1456,7 +1552,7 @@ function renderPostCard(p) {
   const pid = escapeHtml(p.id);
   const likes = Number(p.reaction_count || 0), ncom = Number(p.comment_count || 0);
   return `
-  <article class="post-card fb">
+  <article class="post-card fb" data-key="post-${pid}">
     <div class="post-head">
       ${avatarHtml(p.author_avatar, 42)}
       <div class="post-who">
@@ -1531,23 +1627,39 @@ async function deletePost(id) {
 }
 
 async function reactToPost(id) {
+  const list = state.feedTab === 'saved' ? state.feedSavedPosts : state.feedPosts;
+  const p = list.find(x => x.id === id);
+  if (!p || p._reacting) return;
+  // show it at once; the server confirms (or we undo)
+  const before = { reacted_by_me: p.reacted_by_me, reaction_count: p.reaction_count };
+  p._reacting = true;
+  p.reacted_by_me = !before.reacted_by_me;
+  p.reaction_count = Math.max(0, Number(before.reaction_count || 0) + (p.reacted_by_me ? 1 : -1));
+  render();
   try {
     const data = await api(`/posts/${id}/react`, { method: 'POST' });
-    const list = state.feedTab === 'saved' ? state.feedSavedPosts : state.feedPosts;
-    const p = list.find(x => x.id === id);
-    if (p) { p.reaction_count = data.reaction_count; p.reacted_by_me = data.reacted_by_me; render(); }
-  } catch (e) { toast(e.message, 'error'); }
+    p.reaction_count = data.reaction_count; p.reacted_by_me = data.reacted_by_me;
+  } catch (e) { Object.assign(p, before); toast(e.message, 'error'); }
+  p._reacting = false;
+  render();
 }
 
 async function toggleSavePost(id) {
+  const list = state.feedTab === 'saved' ? state.feedSavedPosts : state.feedPosts;
+  const p = list.find(x => x.id === id);
+  if (!p || p._saving) return;
+  const was = !!p.saved_by_me;
+  p._saving = true;
+  p.saved_by_me = !was;
+  render();
+  toast(!was ? 'زیادکرا بۆ هەڵگیراوەکان' : 'لابرا لە هەڵگیراوەکان');
   try {
     const data = await api(`/posts/${id}/save`, { method: 'POST' });
-    const list = state.feedTab === 'saved' ? state.feedSavedPosts : state.feedPosts;
-    const p = list.find(x => x.id === id);
-    if (p) p.saved_by_me = data.saved_by_me;
-    if (state.feedTab === 'saved') await loadFeed(); else render();
-    toast(data.saved_by_me ? 'زیادکرا بۆ هەڵگیراوەکان' : 'لابرا لە هەڵگیراوەکان');
-  } catch (e) { toast(e.message, 'error'); }
+    p.saved_by_me = data.saved_by_me;
+    if (state.feedTab === 'saved') loadFeed();
+  } catch (e) { p.saved_by_me = was; toast(e.message, 'error'); }
+  p._saving = false;
+  render();
 }
 
 async function toggleComments(id) {
@@ -2835,15 +2947,56 @@ async function sendChat() {
 }
 
 /* ============ init ============ */
+// What the app last knew (account, catalog, first posts) is kept on the phone, so the next start shows
+// the app at once and refreshes it in the background instead of waiting on the server.
+const BOOT_CACHE = 'diaribox_boot';
+const FEED_CACHE = 'diaribox_feed';
+function readCache(key) { try { return JSON.parse(localStorage.getItem(key) || 'null'); } catch (e) { return null; } }
+function saveCache(key, v) { try { localStorage.setItem(key, JSON.stringify(v)); } catch (e) { /* storage full or off */ } }
+function applyBootData(d) {
+  if (d.providers) state.providers = d.providers;
+  if (d.questions) state.catalogQuestions = d.questions;
+  if (d.items) state.catalogItems = d.items;
+  if (d.templates) state.catalogTemplates = d.templates;
+  if ('user' in d) state.user = d.user;
+  if (typeof d.unread === 'number') state.unreadCount = d.unread;
+}
+/** One request for everything needed to open the app. Returns false on a network error. */
+async function bootstrap() {
+  try {
+    const d = await api('/bootstrap');
+    if (state.token && !d.user) {           // the session is no longer valid
+      state.token = null;
+      localStorage.removeItem('diaribox_token');
+    }
+    applyBootData(d);
+    saveCache(BOOT_CACHE, { ...d, user: state.token ? d.user : null });
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
 (async function init() {
   document.documentElement.setAttribute('data-theme', state.theme);
-  render(); // boot spinner
   // stores.js / auth.js load after this file: wait until every script has run.
   if (document.readyState === 'loading') await new Promise(r => document.addEventListener('DOMContentLoaded', r, { once: true }));
-  await Promise.all([tryRestoreSession(), loadCatalog(), loadProviders()]);
-  state.booting = false;
-  render();
-  if (state.user) { refreshUnreadCount(); startNotifPolling(); loadWishlist(); }
+  const cached = readCache(BOOT_CACHE);
+  if (cached && (cached.user || !state.token)) {
+    applyBootData(state.token ? cached : { ...cached, user: null });
+    const feed = state.token && readCache(FEED_CACHE);
+    if (feed && Array.isArray(feed.posts) && !state.feedPosts.length) { state.feedPosts = feed.posts; state.feedHasMore = !!feed.hasMore; state.feedLoaded = true; }
+    state.booting = false;
+    render();                              // the app is on screen now
+    bootstrap().then(ok => { if (ok) render(); });
+  } else {
+    render(); // boot spinner (first visit only)
+    if (!(await bootstrap())) await Promise.all([tryRestoreSession(), loadCatalog(), loadProviders()]);
+    state.booting = false;
+    render();
+  }
+  if (state.user && state.view === 'home') loadFeed();
+  if (state.user) { if (!cached) refreshUnreadCount(); startNotifPolling(); loadWishlist(); }
   handlePaymentReturn();
   setupPwa();
   loadGameState();
@@ -2869,8 +3022,16 @@ function setupPwa() {
   // Service workers only run on https or localhost; on plain http (e.g. phone over Wi-Fi)
   // the app still installs to the home screen, it just has no offline cache.
   if ('serviceWorker' in navigator && window.isSecureContext) {
-    window.addEventListener('load', () => {
-      navigator.serviceWorker.register('/sw.js').catch(err => console.warn('SW registration failed', err));
+    const register = () => navigator.serviceWorker.register('/sw.js').catch(err => console.warn('SW registration failed', err));
+    // setupPwa runs after start-up, often after 'load' has already fired
+    if (document.readyState === 'complete') register(); else window.addEventListener('load', register, { once: true });
+    // A new version was installed in the background: switch to it the next time the app is left,
+    // so nobody is interrupted mid-use.
+    const hadController = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadController) return;
+      const reloadWhenHidden = () => { if (document.hidden) location.reload(); };
+      document.addEventListener('visibilitychange', reloadWhenHidden);
     });
   }
   window.addEventListener('beforeinstallprompt', e => {

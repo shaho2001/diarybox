@@ -3,7 +3,7 @@
  *   right away; the cached copy is only used when the phone is offline.
  * - API calls and uploads are never cached (prices, orders and payments must be live).
  * Bump VERSION when the list of shell files changes. */
-const VERSION = 'v12';
+const VERSION = 'v13';
 const SHELL_CACHE = `diaribox-shell-${VERSION}`;
 const FONT_CACHE = 'diaribox-fonts';
 const SHELL = ['/', '/index.html', '/app.js', '/stores.js', '/auth.js', '/styles.css', '/config.js', '/manifest.webmanifest',
@@ -41,7 +41,20 @@ self.addEventListener('fetch', event => {
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/uploads/')) return;
 
-  // App shell: network-first, fall back to cache when offline.
+  // App shell: served from the cache at once (the app opens instantly, even on a slow link) and
+  // refreshed in the background, so the next start has the newest files.
+  if (SHELL.includes(url.pathname)) {
+    event.respondWith((async () => {
+      const cache = await caches.open(SHELL_CACHE);
+      const hit = await cache.match(req, { ignoreSearch: true });
+      const fresh = fetch(req).then(res => { if (res.ok) cache.put(req, res.clone()); return res; });
+      if (hit) { event.waitUntil(fresh.catch(() => {})); return hit; }
+      return fresh;
+    })());
+    return;
+  }
+
+  // Everything else on our origin: network first, cache as an offline fallback.
   event.respondWith((async () => {
     const cache = await caches.open(SHELL_CACHE);
     try {
