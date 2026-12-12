@@ -1,5 +1,5 @@
 const express = require('express');
-const { v4: uuid } = require('uuid');
+const { randomUUID: uuid } = require('crypto');
 const db = require('../db/db');
 const { requireAuth, optionalAuth } = require('../middleware/auth');
 const { rateLimit } = require('../middleware/rateLimit');

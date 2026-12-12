@@ -1,5 +1,5 @@
 const crypto = require('crypto');
-const { v4: uuid } = require('uuid');
+const { randomUUID: uuid } = require('crypto');
 const db = require('../db/db');
 const { notify } = require('../utils/notify');
 const { toDbUtc, fromDbUtc, localDayKey, localTimeOnDay } = require('../utils/time');

@@ -1,7 +1,7 @@
 const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
-const { v4: uuid } = require('uuid');
+const { randomUUID: uuid } = require('crypto');
 const { UPLOADS_DIR } = require('../config');
 
 // Only real raster images are accepted, and the stored extension is derived

@@ -1,7 +1,7 @@
 const express = require('express');
 const fs = require('fs');
 const path = require('path');
-const { v4: uuid } = require('uuid');
+const { randomUUID: uuid } = require('crypto');
 const db = require('../db/db');
 const { UPLOADS_DIR, ADMIN_EMAIL } = require('../config');
 const { requireAuth, requireAdmin } = require('../middleware/auth');

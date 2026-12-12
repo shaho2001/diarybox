@@ -1,7 +1,7 @@
 const express = require('express');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
-const { v4: uuid } = require('uuid');
+const { randomUUID: uuid } = require('crypto');
 const db = require('../db/db');
 const { JWT_SECRET, ADMIN_EMAIL } = require('../config');
 const { requireAuth } = require('../middleware/auth');

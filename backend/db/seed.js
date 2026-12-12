@@ -1,4 +1,4 @@
-const { v4: uuid } = require('uuid');
+const { randomUUID: uuid } = require('crypto');
 
 // Original hardcoded defaults (previously baked into the frontend) — now the
 // starting content in the database, editable from the admin panel afterwards.
