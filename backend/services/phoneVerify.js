@@ -1,9 +1,9 @@
 // Phone number verification with a one-time code sent over WhatsApp (WhatsApp Cloud API by Meta).
 //   whatsapp — WHATSAPP_TOKEN + WHATSAPP_PHONE_NUMBER_ID (+ an approved "authentication" template,
 //              WHATSAPP_TEMPLATE, default "verification_code", language WHATSAPP_TEMPLATE_LANG, default "en").
-//   telegram — TELEGRAM_BOT_TOKEN: free; the number is shared from the user's own Telegram account
-//              (services/telegramVerify.js). People without Telegram may type their number instead;
-//              it is then kept as unverified.
+//   telegram — TELEGRAM_BOT_TOKEN: free; the user types a number and the bot checks that their own
+//              Telegram account has that same number (services/telegramVerify.js). People without
+//              Telegram send the typed number to an admin, who approves it (users.phone_review_at).
 //   test     — OTP_TEST_MODE=1 outside production: the code is returned to the browser (no message sent).
 //   off      — neither: the phone number is only collected, not verified.
 const crypto = require('crypto');
@@ -89,11 +89,21 @@ async function startVerification(user, rawPhone) {
   if (taken) throw new PhoneError('phone_taken', 'ئەم ژمارەیە پێشتر بۆ هەژمارێکی تر پشتڕاستکراوەتەوە.', 409);
 
   const m = mode();
-  if (m === 'off' || m === 'telegram') {
-    // No code to send (off), or the user has no Telegram: keep the number so the team can still reach
-    // the customer. A different number than the verified one is no longer verified.
-    if (phone !== user.phone) db.prepare('UPDATE users SET phone = ?, phone_verified_at = NULL WHERE id = ?').run(phone, user.id);
+  if (m === 'off') {
+    // No code to send: keep the number so the team can still reach the customer.
+    if (phone !== user.phone) db.prepare('UPDATE users SET phone = ?, phone_verified_at = NULL, phone_review_at = NULL WHERE id = ?').run(phone, user.id);
     return { mode: m, phone, saved: true };
+  }
+  if (m === 'telegram') {
+    // The user has no Telegram: an admin approves the typed number by hand.
+    if (phone === user.phone && user.phone_verified_at) return { mode: m, phone, saved: true };
+    const alreadyWaiting = phone === user.phone && user.phone_review_at;
+    db.prepare("UPDATE users SET phone = ?, phone_verified_at = NULL, phone_review_at = COALESCE(?, datetime('now')) WHERE id = ?")
+      .run(phone, alreadyWaiting ? user.phone_review_at : null, user.id);
+    if (!alreadyWaiting) {
+      require('../utils/notify').notifyAllAdmins('📱 ژمارەی مۆبایل چاوەڕێی پەسەندکردنە', `${user.name || ''} — ${phone}`, '/admin/phones');
+    }
+    return { mode: m, phone, saved: true, review: true };
   }
 
   const prev = db.prepare('SELECT * FROM phone_verifications WHERE user_id = ?').get(user.id);

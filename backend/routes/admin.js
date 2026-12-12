@@ -48,6 +48,7 @@ router.get('/stats', (req, res) => {
     totalUsers: count('SELECT COUNT(*) c FROM users'),
     newUsers7d: count("SELECT COUNT(*) c FROM users WHERE created_at >= datetime('now','-7 days')"),
     blockedUsers: count('SELECT COUNT(*) c FROM users WHERE blocked = 1'),
+    phoneRequests: count('SELECT COUNT(*) c FROM users WHERE phone_review_at IS NOT NULL AND phone_verified_at IS NULL AND phone IS NOT NULL'),
     totalOrders: count('SELECT COUNT(*) c FROM orders'),
     pending: byStatus.pending || 0,
     approved: byStatus.approved || 0,
@@ -64,6 +65,45 @@ router.get('/stats', (req, res) => {
     salesByDay,
     topItems,
   });
+});
+
+/* ============================== PHONE NUMBERS ============================== */
+// Numbers typed by people without Telegram wait here until an admin approves them.
+// GET /api/admin/phones
+router.get('/phones', (req, res) => {
+  const requests = db.prepare(
+    `SELECT u.id, u.name, u.email, u.phone, u.avatar_path, u.created_at, u.phone_review_at,
+            (SELECT COUNT(*) FROM orders o WHERE o.user_id = u.id) AS orders,
+            (SELECT v.name FROM users v WHERE v.phone = u.phone AND v.phone_verified_at IS NOT NULL AND v.id != u.id) AS taken_by
+     FROM users u WHERE u.phone_review_at IS NOT NULL AND u.phone_verified_at IS NULL AND u.phone IS NOT NULL
+     ORDER BY u.phone_review_at ASC`
+  ).all();
+  res.json({ requests });
+});
+
+// POST /api/admin/phones/:id/approve
+router.post('/phones/:id/approve', (req, res) => {
+  const u = db.prepare('SELECT * FROM users WHERE id = ?').get(req.params.id);
+  if (!u || !u.phone || !u.phone_review_at || u.phone_verified_at) {
+    return res.status(404).json({ error: 'not_found', message: 'ئەم داواکارییە نەماوە.' });
+  }
+  if (db.prepare('SELECT id FROM users WHERE phone = ? AND phone_verified_at IS NOT NULL AND id != ?').get(u.phone, u.id)) {
+    return res.status(409).json({ error: 'phone_taken', message: 'ئەم ژمارەیە پێشتر بۆ هەژمارێکی تر پشتڕاستکراوەتەوە.' });
+  }
+  db.prepare("UPDATE users SET phone_verified_at = datetime('now'), phone_review_at = NULL WHERE id = ?").run(u.id);
+  notify(u.id, '✅ ژمارەی مۆبایلەکەت پشتڕاستکرایەوە', 'ئەدمین ژمارەکەتی پەسەند کرد.', '/profile');
+  res.json({ ok: true });
+});
+
+// POST /api/admin/phones/:id/reject  — the number is removed; the user is asked for a number again
+router.post('/phones/:id/reject', (req, res) => {
+  const u = db.prepare('SELECT * FROM users WHERE id = ?').get(req.params.id);
+  if (!u || !u.phone_review_at || u.phone_verified_at) {
+    return res.status(404).json({ error: 'not_found', message: 'ئەم داواکارییە نەماوە.' });
+  }
+  db.prepare('UPDATE users SET phone = NULL, phone_review_at = NULL WHERE id = ?').run(u.id);
+  notify(u.id, '❌ ژمارەی مۆبایلەکەت پەسەند نەکرا', 'تکایە ژمارەیەکی دروست بنووسە یان بە Telegram پشتڕاستی بکەرەوە.', '/profile');
+  res.json({ ok: true });
 });
 
 /* ============================== ORDERS EXPORT ============================== */

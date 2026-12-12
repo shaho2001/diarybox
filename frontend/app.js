@@ -1392,6 +1392,11 @@ async function openNotification(notifId) {
   if (orderMatch) openChat(orderMatch[1]);
   else if (link.startsWith('/game')) { setView('game'); }
   else if (link.startsWith('/admin/stores')) { state.adminTab = 'stores'; setView('admin'); }
+  else if (link.startsWith('/admin/phones')) { state.adminTab = 'phones'; setView('admin'); }
+  else if (link.startsWith('/profile')) {
+    try { state.user = (await api('/auth/me')).user; } catch (e) { /* keep the old copy */ }
+    setView('profile');
+  }
   else if (link.startsWith('/stores/')) { openStore(link.split('/')[2]); }
   else if (link.startsWith('/store')) { setView('myStore'); }
   else if (link.startsWith('/posts')) { state.feedTab = 'all'; setView('feed'); }
@@ -1937,6 +1942,7 @@ async function loadAdminData() {
       api('/admin/questions'), api('/admin/items'), api('/admin/templates'),
       api('/admin/game/settings'), api('/admin/game/questions'), api('/admin/game/sessions'),
     ]);
+    loadAdminPhones();
     api('/admin/shop/settings').then(d => {
       state.adminShopSettings = d.settings;
       const box = document.getElementById('autoApproveBox');
@@ -1957,6 +1963,47 @@ async function loadAdminData() {
 }
 
 function setAdminTab(k) { state.adminTab = k; render(); }
+
+/* ---------- phone numbers waiting for approval (people without Telegram) ---------- */
+async function loadAdminPhones() {
+  try {
+    state.adminPhones = (await api('/admin/phones')).requests;
+    if (state.view === 'admin') render();
+  } catch (e) { /* the tab shows the error-free empty state */ }
+}
+function renderAdminPhones() {
+  const list = state.adminPhones || [];
+  const intro = `<div class="meta" style="margin-bottom:12px;">ئەمانە ئەو کەسانەن کە Telegramـیان نییە و ژمارەکەیان بە دەست نووسیوە. پێش پەسەندکردن، پەیوەندییان پێوە بکە (بۆ نموونە پەیوەندی تەلەفۆنی) بۆ ئەوەی دڵنیابیت ژمارەکە هی خۆیانە.</div>`;
+  if (!list.length) return intro + `<div class="empty">هیچ ژمارەیەک چاوەڕێی پەسەندکردن نییە. ✅</div>`;
+  return intro + list.map(u => {
+    const id = escapeHtml(u.id);
+    return `
+    <div class="card" style="display:flex; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:10px;">
+      ${avatarHtml(u.avatar_path, 40)}
+      <div style="flex:1; min-width:180px;">
+        <div><b>${escapeHtml(u.name)}</b> <span class="meta">${escapeHtml(u.email || '')}</span></div>
+        <div style="margin-top:4px;"><a class="num" dir="ltr" href="tel:${escapeHtml(u.phone)}" style="font-size:1.1em; font-weight:700;">${escapeHtml(prettyPhone(u.phone))}</a></div>
+        <div class="meta" style="margin-top:2px;">داواکراوە: ${fmtDate(u.phone_review_at)} · ${u.orders || 0} داواکاری</div>
+        ${u.taken_by ? `<div class="meta" style="color:var(--danger,#dc2626); margin-top:2px;">⚠️ ئەم ژمارەیە پێشتر بۆ «${escapeHtml(u.taken_by)}» پشتڕاستکراوەتەوە</div>` : ''}
+      </div>
+      <div style="display:flex; gap:8px;">
+        <button class="btn small" ${u.taken_by ? 'disabled' : ''} onclick="reviewPhone('${id}', true)">✓ پەسەندکردن</button>
+        <button class="btn seal small" onclick="reviewPhone('${id}', false)">✕ ڕەتکردنەوە</button>
+      </div>
+    </div>`;
+  }).join('');
+}
+async function reviewPhone(id, approve) {
+  const u = (state.adminPhones || []).find(x => x.id === id);
+  if (!approve && !confirm(`ژمارەی «${u ? u.name : ''}» ڕەت دەکرێتەوە و دەبێت ژمارەیەکی نوێ بنووسێت. دڵنیایت؟`)) return;
+  try {
+    await api(`/admin/phones/${encodeURIComponent(id)}/${approve ? 'approve' : 'reject'}`, { method: 'POST' });
+    toast(approve ? 'ژمارەکە پەسەند کرا ✅' : 'ژمارەکە ڕەتکرایەوە', approve ? 'success' : undefined);
+    state.adminPhones = (state.adminPhones || []).filter(x => x.id !== id);
+    if (state.adminStats) state.adminStats.phoneRequests = Math.max(0, (state.adminStats.phoneRequests || 1) - 1);
+    render();
+  } catch (e) { toast(e.message, 'error'); loadAdminPhones(); }
+}
 
 /** Re-renders only the admin list body while typing in a search box (keeps focus). */
 function onAdminSearch(kind, value) {
@@ -1984,6 +2031,7 @@ function adminTabBody() {
     case 'game': return renderAdminGame();
     case 'stats': return renderAdminStats();
     case 'stores': return renderAdminStores();
+    case 'phones': return renderAdminPhones();
     default: return '';
   }
 }
@@ -1997,6 +2045,7 @@ function renderAdmin() {
     { k: 'approved', label: `پەسەندکراوەکان (${c.approved || 0})` },
     { k: 'rejected', label: `ڕەتکراو/هەڵوەشاوە (${(c.rejected || 0) + (c.canceled || 0)})` },
     { k: 'users', label: `بەکارهێنەران (${c.totalUsers || 0})` },
+    { k: 'phones', label: `📱 ژمارەکان${c.phoneRequests ? ` (${c.phoneRequests})` : ''}` },
     { k: 'questions', label: 'پرسیارەکان' },
     { k: 'items', label: 'ئایتمەکان' },
     { k: 'boxes', label: 'بۆکسی بۆنە' },
@@ -2143,7 +2192,7 @@ function renderAdminUsers() {
       return `<tr>
       <td><span style="display:inline-flex; align-items:center; gap:8px;">${avatarHtml(u.avatar_path, 26)} ${escapeHtml(u.name)}</span></td>
       <td>${escapeHtml(u.email)}</td>
-      <td class="num">${escapeHtml(u.phone || '-')}</td>
+      <td class="num">${escapeHtml(u.phone || '-')}${u.phone ? (u.phone_verified ? ' <span title="پشتڕاستکراوەتەوە" style="color:var(--success,#16a34a)">✓</span>' : u.phone_pending ? ' <span class="meta" title="چاوەڕێی پەسەندکردنی ئەدمینە">⏳</span>' : '') : ''}</td>
       <td class="num" style="white-space:nowrap;">${fmtDate(u.created_at)}</td>
       <td><span class="badge ${u.role === 'admin' ? 'approved' : 'pending'}">${u.role === 'admin' ? 'ئەدمین' : 'کڕیار'}</span></td>
       <td>${u.blocked ? '<span class="badge rejected">بلۆککراوە</span>' : '<span class="badge approved">چالاک</span>'}</td>

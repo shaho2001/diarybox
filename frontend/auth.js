@@ -133,7 +133,7 @@ function prettyPhone(p) {
 
 function renderPhoneStep() {
   const st = state.phoneStep;
-  if (telegramMode() && !st.manual) return renderTelegramStep();
+  if (telegramMode()) return renderTelegramStep();
   const on = phoneVerificationOn() && !telegramMode();
   const first = escapeHtml(((state.user && state.user.name) || '').split(' ')[0]);
   const prefill = st.phone || (state.phoneChange ? '' : ((state.user && state.user.phone) || ''));
@@ -167,7 +167,6 @@ function renderPhoneStep() {
         ? 'ژمارەی مۆبایلەکەت بنووسە، کۆدێکی پشتڕاستکردنەوەت بە WhatsApp بۆ دەنێرین. ئەمە تەنها یەکجارە — جاری داهاتوو ڕاستەوخۆ دەچیتە ژوورەوە.'
         : 'ژمارەی مۆبایلەکەت بنووسە بۆ ئەوەی تیمەکەمان بتوانێت پەیوەندیت پێوە بکات لە کاتی گەیاندندا.'}</p>
       ${st.stage === 'code' ? code : enter}
-      ${telegramMode() ? `<div class="tg-note">⚠️ ئەم ژمارەیە وەک «پشتڕاست نەکراوە» پاشەکەوت دەبێت. <button type="button" class="link-btn" onclick="state.phoneStep.manual=false; state.phoneStep.error=''; render()">گەڕانەوە بۆ Telegram</button></div>` : ''}
       <div class="phone-foot">
         ${state.phoneChange
           ? '<button type="button" class="link-btn" onclick="cancelPhoneChange()">پاشگەزبوونەوە</button>'
@@ -177,48 +176,118 @@ function renderPhoneStep() {
   </div>`;
 }
 
-/* ---------- Telegram: the bot reads the number from the user's own Telegram account ---------- */
+/* ---------- Telegram: the user types a number, the bot checks it is their Telegram account's number ---------- */
 function renderTelegramStep() {
   const st = state.phoneStep;
-  const tg = st.tg || {};
+  const tg = st.tg;
   const first = escapeHtml(((state.user && state.user.name) || '').split(' ')[0]);
-  const btn = tg.url
-    ? `<a class="btn block tg" href="${escapeHtml(tg.url)}" target="_blank" rel="noopener" onclick="telegramOpened()">${TG_ICON} پشتڕاستکردنەوە بە Telegram</a>`
-    : `<button class="btn block tg" disabled><span class="spinner"></span> ئامادەکردن...</button>`;
+  const title = state.phoneChange ? 'پشتڕاستکردنەوەی ژمارەی مۆبایل' : `${first ? `${first}، ` : ''}تەنها یەک هەنگاوی تر ماوە`;
+  const prefill = st.phone || (state.phoneChange ? ((state.user && !state.user.phone_verified && prettyPhone(state.user.phone)) || '') : ((state.user && prettyPhone(state.user.phone)) || ''));
+  const foot = `<div class="phone-foot">${state.phoneChange
+    ? '<button type="button" class="link-btn" onclick="cancelPhoneChange()">پاشگەزبوونەوە</button>'
+    : '<button type="button" class="link-btn muted" onclick="logout()">چوونەدەرەوە</button>'}</div>`;
+
+  // 1) type the number, then pick how to verify it
+  if (st.stage !== 'tg' || !tg) {
+    return `
+  <div class="phone-gate">
+    <div class="phone-card">
+      <div class="phone-icon plain">📱</div>
+      <h2>${title}</h2>
+      <p class="lead-sm">ژمارەی مۆبایلەکەت بنووسە، دواتر بە Telegram پشتڕاستی بکەرەوە — خۆڕاییە و تەنها چەند کرتەیەکە.</p>
+      <label class="field" for="ph-input">ژمارەی مۆبایل</label>
+      <input type="tel" id="ph-input" dir="ltr" inputmode="tel" autocomplete="tel" maxlength="20" placeholder="0750 123 4567" value="${escapeHtml(prefill)}"
+        onkeydown="if(event.key==='Enter') startTelegramVerify()">
+      ${st.error ? `<div class="auth-error-banner" style="margin-top:12px;">⚠️ ${escapeHtml(st.error)}</div>` : ''}
+      <button class="btn block tg" style="margin-top:14px;" ${st.loading ? 'disabled' : ''} onclick="startTelegramVerify()">
+        ${st.loading === 'tg' ? '<span class="spinner"></span> ئامادەکردن...' : `${TG_ICON} پشتڕاستکردنەوە بە Telegram`}
+      </button>
+      <div class="tg-note">ژمارەکە دەبێت هەمان ژمارەی ئەکاونتی Telegramـەکەت بێت.</div>
+      <div class="tg-alt">
+        <button type="button" class="link-btn" ${st.loading ? 'disabled' : ''} onclick="requestPhoneReview()">
+          ${st.loading === 'review' ? '<span class="spinner"></span> ناردن...' : 'Telegram م نییە — بینێرە بۆ ئەدمین بۆ پەسەندکردن'}
+        </button>
+      </div>
+      ${foot}
+    </div>
+  </div>`;
+  }
+
+  // 2) open the bot and share the contact
+  const mismatch = tg.mismatch ? `
+      <div class="auth-error-banner" style="margin-top:12px; text-align:start;">
+        ❌ ژمارەکان وەک یەک نین.<br>
+        ژمارەی Telegramـەکەت: <b class="num" dir="ltr">${escapeHtml(prettyPhone(tg.mismatch))}</b><br>
+        ئەو ژمارەیەی نووسیوتە: <b class="num" dir="ltr">${escapeHtml(prettyPhone(tg.phone))}</b>
+      </div>
+      <button class="btn block" style="margin-top:12px;" onclick="backToPhoneEntry()">گۆڕینی ژمارە</button>
+      <div class="tg-alt"><button type="button" class="link-btn" onclick="backToPhoneEntry(); requestPhoneReview()">ئەم ژمارەیە بنێرە بۆ ئەدمین بۆ پەسەندکردن</button></div>` : '';
   return `
   <div class="phone-gate">
     <div class="phone-card">
       <div class="phone-icon tg">${TG_ICON_BIG}</div>
-      <h2>${state.phoneChange ? 'گۆڕینی ژمارەی مۆبایل' : `${first ? `${first}، ` : ''}تەنها یەک هەنگاوی تر ماوە`}</h2>
-      <p class="lead-sm">ژمارەی مۆبایلەکەت بە Telegram پشتڕاست بکەرەوە — خۆڕاییە و تەنها دوو کرتەیە. ئەمە تەنها یەکجارە.</p>
+      <h2>${title}</h2>
+      <p class="lead-sm">پشتڕاستکردنەوەی <b class="num" dir="ltr">${escapeHtml(prettyPhone(tg.phone))}</b> بە Telegram</p>
+      ${tg.mismatch ? mismatch : `
       <ol class="tg-steps">
         <li>دوگمەی خوارەوە دابگرە، Telegram دەکرێتەوە.</li>
         <li><b>Start</b> دابگرە.</li>
         <li>دوگمەی <b>📱 ناردنی ژمارەکەم</b> دابگرە و بگەڕێوە ئێرە.</li>
       </ol>
-      ${tg.error ? `<div class="auth-error-banner" style="margin-top:12px;">⚠️ ${escapeHtml(tg.error)} <button type="button" class="link-btn" onclick="state.phoneStep.tg=null; render()">دووبارە</button></div>` : btn}
+      <a class="btn block tg" href="${escapeHtml(tg.url)}" target="_blank" rel="noopener" onclick="telegramOpened()">${TG_ICON} کردنەوەی Telegram</a>
       ${tg.waiting ? `<div class="tg-wait"><span class="spinner"></span> چاوەڕێی Telegram... دوای ناردنی ژمارەکە خۆکار بەردەوام دەبیت.</div>` : ''}
-      <div class="tg-alt"><button type="button" class="link-btn" onclick="state.phoneStep.manual=true; render()">Telegram م نییە — ژمارەکە دەنووسم</button></div>
-      <div class="phone-foot">
-        ${state.phoneChange
-          ? '<button type="button" class="link-btn" onclick="cancelPhoneChange()">پاشگەزبوونەوە</button>'
-          : '<button type="button" class="link-btn muted" onclick="logout()">چوونەدەرەوە</button>'}
-      </div>
+      <div class="tg-alt"><button type="button" class="link-btn" onclick="backToPhoneEntry()">گۆڕینی ژمارە</button></div>`}
+      ${foot}
     </div>
   </div>`;
 }
 
 let tgPollTimer = null;
-async function loadTelegramLink() {
+function backToPhoneEntry() {
+  stopTelegramWatch();
   const st = state.phoneStep;
-  st.tg = { loading: true };
+  if (st.tg && st.tg.phone) st.phone = prettyPhone(st.tg.phone);
+  st.stage = 'enter'; st.tg = null; st.error = ''; st.loading = false;
+  render();
+}
+function typedPhone() {
+  const input = document.getElementById('ph-input');
+  const phone = input ? input.value.trim() : state.phoneStep.phone;
+  state.phoneStep.phone = phone;
+  return phone;
+}
+async function startTelegramVerify() {
+  const st = state.phoneStep;
+  if (st.loading) return;
+  const phone = typedPhone();
+  if (!phone) { st.error = 'تکایە ژمارەی مۆبایلەکەت بنووسە.'; render(); return; }
+  st.loading = 'tg'; st.error = ''; render();
   try {
-    const r = await api('/auth/phone/telegram', { method: 'POST' });
-    st.tg = { url: r.url, token: r.token, expiresAt: Date.now() + (r.expiresIn || 900) * 1000 };
+    const r = await api('/auth/phone/telegram', { method: 'POST', body: { phone } });
+    Object.assign(st, { loading: false, stage: 'tg', tg: { url: r.url, token: r.token, phone: r.phone } });
   } catch (e) {
-    st.tg = { error: e.message };
+    st.loading = false; st.error = e.message;
   }
   render();
+}
+/** No Telegram: the typed number waits for an admin to approve it; the user can go on meanwhile. */
+async function requestPhoneReview() {
+  const st = state.phoneStep;
+  if (st.loading) return;
+  const phone = typedPhone();
+  if (!phone) { st.error = 'تکایە ژمارەی مۆبایلەکەت بنووسە.'; render(); return; }
+  st.loading = 'review'; st.error = ''; render();
+  try {
+    const r = await api('/auth/phone/start', { method: 'POST', body: { phone } });
+    state.user = r.user;
+    state.phoneChange = false;
+    state.phoneStep = { stage: 'enter', phone: '', sentTo: '', devCode: null, resendAt: 0, error: '', loading: false };
+    toast(r.user.phone_verified ? 'ژمارەکەت پشتڕاستکراوەیە ✅' : '📨 ژمارەکەت نێردرا بۆ ئەدمین. دوای پەسەندکردن ئاگادارت دەکەینەوە.', 'success');
+    render();
+  } catch (e) {
+    st.loading = false; st.error = e.message;
+    render();
+  }
 }
 function telegramOpened() {
   const tg = state.phoneStep.tg;
@@ -235,10 +304,11 @@ function stopTelegramWatch() { clearInterval(tgPollTimer); tgPollTimer = null; }
 async function checkTelegram() {
   const st = state.phoneStep;
   const tg = st && st.tg;
-  const onStep = state.user && (state.user.needs_phone || state.phoneChange) && telegramMode() && !st.manual;
-  if (!onStep || !tg || !tg.token) { stopTelegramWatch(); return; }
+  const onStep = state.user && (state.user.needs_phone || state.phoneChange) && telegramMode() && st.stage === 'tg';
+  if (!onStep || !tg || !tg.token || tg.mismatch) { stopTelegramWatch(); return; }
   let r;
   try { r = await api(`/auth/phone/telegram/${encodeURIComponent(tg.token)}`); } catch (e) { return; }
+  if (state.phoneStep.tg !== tg) return;       // the user went back meanwhile
   if (r.state === 'done') {
     stopTelegramWatch();
     state.user = r.user;
@@ -248,9 +318,14 @@ async function checkTelegram() {
     state.view = 'home';
     render();
     if (typeof loadFeed === 'function') loadFeed();
+  } else if (r.state === 'mismatch') {
+    stopTelegramWatch();
+    tg.mismatch = r.telegramPhone;
+    render();
   } else if (r.state === 'expired') {
     stopTelegramWatch();
-    st.tg = null;            // a fresh link is made on the next render
+    st.error = 'بەستەرەکە بەسەرچوو. تکایە دووبارە هەوڵبدەرەوە.';
+    st.stage = 'enter'; st.phone = prettyPhone(tg.phone); st.tg = null;
     render();
   } else if (r.opened && !tg.waiting) {
     tg.waiting = true;
@@ -271,9 +346,9 @@ function tickResend() {
 /** Called after every render of the phone step. */
 function mountPhoneStep() {
   const st = state.phoneStep;
-  if (telegramMode() && !st.manual) {
-    if (!st.tg) loadTelegramLink();
-    else if (st.tg.token) watchTelegram();   // also notices a number sent from another device
+  if (telegramMode()) {
+    if (st.stage === 'tg' && st.tg && st.tg.token && !st.tg.mismatch) watchTelegram();   // also notices a number sent from another device
+    else { const i = document.getElementById('ph-input'); if (i && !st.loading && document.activeElement !== i) i.focus(); }
     return;
   }
   if (st.stage === 'code') {
@@ -343,7 +418,7 @@ function profilePhoneField(p) {
     <label class="field">ژمارەی مۆبایل</label>
     <div class="phone-line">
       <span class="num" dir="ltr">${escapeHtml(prettyPhone(p.phone) || '—')}</span>
-      ${p.phone_verified ? '<span class="badge approved">✓ پشتڕاستکراوە</span>' : '<span class="badge pending">پشتڕاست نەکراوە</span>'}
+      ${p.phone_verified ? '<span class="badge approved">✓ پشتڕاستکراوە</span>' : p.phone_pending ? '<span class="badge pending">⏳ چاوەڕێی پەسەندکردنی ئەدمین</span>' : '<span class="badge pending">پشتڕاست نەکراوە</span>'}
       <button type="button" class="btn ghost small" onclick="startPhoneChange()">${!p.phone_verified && telegramMode() ? 'پشتڕاستکردنەوە' : 'گۆڕین'}</button>
     </div>`;
 }

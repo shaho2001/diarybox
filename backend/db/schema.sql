@@ -319,6 +319,8 @@ CREATE TABLE IF NOT EXISTS telegram_links (
   tg_user_id INTEGER,               -- the Telegram account that opened the link
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   expires_at TEXT NOT NULL,
-  done_at TEXT
+  done_at TEXT,
+  phone TEXT,                       -- the number the user typed; the Telegram account must have it
+  mismatch_phone TEXT               -- set when the Telegram account sent a different number
 );
 CREATE INDEX IF NOT EXISTS idx_telegram_links_tg ON telegram_links(tg_user_id);

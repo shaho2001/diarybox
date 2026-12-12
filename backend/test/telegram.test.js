@@ -66,9 +66,11 @@ test('providers report telegram mode; an account without a phone must do the pho
   assert.equal(a.user.needs_phone, true);
 });
 
-test('the bot verifies the number shared from the same Telegram account', async () => {
+test('the bot verifies the typed number when the same Telegram account shares it', async () => {
   const a = await reg('Aram', 'aram@test.local');
-  const link = await call('POST', '/auth/phone/telegram', { token: a.token });
+  // a number is required first
+  assert.equal((await call('POST', '/auth/phone/telegram', { token: a.token })).data.error, 'invalid_phone');
+  const link = await call('POST', '/auth/phone/telegram', { token: a.token, body: { phone: '0750 111 2233' } });
   assert.equal(link.status, 200, JSON.stringify(link.data));
   assert.match(link.data.url, /^https:\/\/t\.me\/DiariBoxBot\?start=[\w-]+$/);
   const t = link.data.token;
@@ -77,6 +79,7 @@ test('the bot verifies the number shared from the same Telegram account', async 
   await tgv.handleUpdate(msg(111, { text: `/start ${t}` }));
   const ask = sent[sent.length - 1];
   assert.equal(ask.reply_markup.keyboard[0][0].request_contact, true);
+  assert.match(ask.text, /0750 111 2233/);
 
   // somebody else's contact card is refused
   await tgv.handleUpdate(msg(111, { contact: { phone_number: '9647509999999', user_id: 222 } }));
@@ -94,15 +97,36 @@ test('the bot verifies the number shared from the same Telegram account', async 
 
   // another account's link can't be finished from a different Telegram account than the one that opened it
   const b = await reg('Shno', 'shno@test.local');
-  const lb = (await call('POST', '/auth/phone/telegram', { token: b.token })).data;
+  // a number already verified on another account can't even get a link
+  assert.equal((await call('POST', '/auth/phone/telegram', { token: b.token, body: { phone: '07501112233' } })).status, 409);
+  const lb = (await call('POST', '/auth/phone/telegram', { token: b.token, body: { phone: '07504445566' } })).data;
   await tgv.handleUpdate(msg(333, { text: `/start ${lb.token}` }));
   await tgv.handleUpdate(msg(444, { contact: { phone_number: '9647504445566', user_id: 444 } }));
   assert.equal((await call('GET', `/auth/phone/telegram/${lb.token}`, { token: b.token })).data.state, 'pending');
+});
 
-  // a number already verified on another account is refused
-  await tgv.handleUpdate(msg(333, { contact: { phone_number: '+9647501112233', user_id: 333 } }));
-  assert.match(sent[sent.length - 1].text, /هەژمارێکی تر/);
-  assert.equal((await call('GET', `/auth/phone/telegram/${lb.token}`, { token: b.token })).data.state, 'pending');
+test('a Telegram account with a different number than the typed one verifies nothing', async () => {
+  const a = await reg('Rezan', 'rezan@test.local');
+  const l = (await call('POST', '/auth/phone/telegram', { token: a.token, body: { phone: '0750 222 3344' } })).data;
+  await tgv.handleUpdate(msg(777, { text: `/start ${l.token}` }));
+  await tgv.handleUpdate(msg(777, { contact: { phone_number: '9647709998877', user_id: 777 } }));
+  assert.match(sent[sent.length - 1].text, /وەک یەک نین/);
+  const st = (await call('GET', `/auth/phone/telegram/${l.token}`, { token: a.token })).data;
+  assert.equal(st.state, 'mismatch');
+  assert.equal(st.phone, '+9647502223344');
+  assert.equal(st.telegramPhone, '+9647709998877');
+  const me = (await call('GET', '/auth/me', { token: a.token })).data.user;
+  assert.equal(me.phone, null);
+  assert.equal(me.phone_verified, false);
+  assert.equal(me.needs_phone, true);
+
+  // typing the Telegram account's own number then works
+  const l2 = (await call('POST', '/auth/phone/telegram', { token: a.token, body: { phone: '0770 999 8877' } })).data;
+  await tgv.handleUpdate(msg(777, { text: `/start ${l2.token}` }));
+  await tgv.handleUpdate(msg(777, { contact: { phone_number: '+9647709998877', user_id: 777 } }));
+  const done = (await call('GET', `/auth/phone/telegram/${l2.token}`, { token: a.token })).data;
+  assert.equal(done.state, 'done');
+  assert.equal(done.user.phone_verified, true);
 });
 
 test('an unknown or used link only gets a friendly message', async () => {
@@ -111,19 +135,44 @@ test('an unknown or used link only gets a friendly message', async () => {
   // someone else's status can't be read
   const a = await reg('Dara', 'dara@test.local');
   const b = await reg('Hevi', 'hevi@test.local');
-  const l = (await call('POST', '/auth/phone/telegram', { token: a.token })).data;
+  const l = (await call('POST', '/auth/phone/telegram', { token: a.token, body: { phone: '07505556677' } })).data;
   assert.equal((await call('GET', `/auth/phone/telegram/${l.token}`, { token: b.token })).data.state, 'expired');
 });
 
-test('without Telegram the number can be typed in; it is kept as unverified', async () => {
+test('without Telegram the typed number waits for an admin, who approves or rejects it', async () => {
+  const admin = await reg('Owner', 'owner@test.local');
   const a = await reg('Karwan', 'karwan@test.local');
   const r = await call('POST', '/auth/phone/start', { token: a.token, body: { phone: '0750 777 8899' } });
   assert.equal(r.status, 200, JSON.stringify(r.data));
-  assert.equal(r.data.saved, true);
+  assert.equal(r.data.review, true);
   assert.equal(r.data.user.phone, '+9647507778899');
   assert.equal(r.data.user.phone_verified, false);
+  assert.equal(r.data.user.phone_pending, true);
   assert.equal(r.data.user.needs_phone, false);
-  // and the account can now order/post
+  // the account can go on meanwhile
   const p = await call('POST', '/posts', { token: a.token, body: { text: 'سڵاو' } });
   assert.notEqual(p.status, 403);
+
+  // customers can't see or approve requests
+  assert.equal((await call('GET', '/admin/phones', { token: a.token })).status, 403);
+  assert.equal((await call('POST', `/admin/phones/${a.user.id}/approve`, { token: a.token })).status, 403);
+
+  const list = (await call('GET', '/admin/phones', { token: admin.token })).data.requests;
+  assert.ok(list.some(u => u.id === a.user.id && u.phone === '+9647507778899'));
+  assert.ok((await call('GET', '/admin/stats', { token: admin.token })).data.phoneRequests >= 1);
+  assert.equal((await call('POST', `/admin/phones/${a.user.id}/approve`, { token: admin.token })).status, 200);
+  const me = (await call('GET', '/auth/me', { token: a.token })).data.user;
+  assert.equal(me.phone_verified, true);
+  assert.equal(me.phone_pending, false);
+  assert.ok(!(await call('GET', '/admin/phones', { token: admin.token })).data.requests.some(u => u.id === a.user.id));
+
+  // a rejected number is removed and the phone step comes back
+  const b = await reg('Nali', 'nali@test.local');
+  await call('POST', '/auth/phone/start', { token: b.token, body: { phone: '0750 888 9900' } });
+  assert.equal((await call('POST', `/admin/phones/${b.user.id}/reject`, { token: admin.token })).status, 200);
+  const mb = (await call('GET', '/auth/me', { token: b.token })).data.user;
+  assert.equal(mb.phone, null);
+  assert.equal(mb.needs_phone, true);
+  // nothing left to approve
+  assert.equal((await call('POST', `/admin/phones/${b.user.id}/approve`, { token: admin.token })).status, 404);
 });

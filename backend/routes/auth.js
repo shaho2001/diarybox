@@ -44,6 +44,7 @@ function publicUser(u) {
     id: u.id, name: u.name, email: isPlaceholderEmail(u.email) ? null : u.email, phone: u.phone, address: u.address,
     role: u.role, avatar_path: u.avatar_path || null, created_at: u.created_at,
     phone_verified: !!u.phone_verified_at,
+    phone_pending: !u.phone_verified_at && !!u.phone_review_at,   // waiting for an admin to approve it
     needs_phone: phoneVerify.needsPhone(u),
     has_password: u.password_hash !== NO_PASSWORD,
     linked: { google: !!u.google_id, facebook: !!u.facebook_id },
@@ -241,12 +242,17 @@ router.post('/phone/verify', requireAuth, verifyLimiter, (req, res) => {
   res.json({ ok: true, user: publicUser(db.prepare('SELECT * FROM users WHERE id = ?').get(user.id)) });
 });
 
-// POST /api/auth/phone/telegram  — a one-time t.me link that opens the verification bot
+// POST /api/auth/phone/telegram  { phone }  — a one-time t.me link; the bot verifies only this number
 const telegramLimiter = rateLimit({ name: 'phone-telegram', windowMs: 60 * 60 * 1000, max: 30, key: req => (req.user ? req.user.id : req.ip) });
 router.post('/phone/telegram', requireAuth, telegramLimiter, wrap(async (req, res) => {
   if (phoneVerify.mode() !== 'telegram') return res.status(400).json({ error: 'telegram_off', message: 'پشتڕاستکردنەوە بە Telegram چالاک نییە.' });
+  const phone = phoneVerify.normalizePhone((req.body || {}).phone);
+  if (!phone) return res.status(400).json({ error: 'invalid_phone', message: 'ژمارەی مۆبایل دروست نییە. نموونە: 0750 123 4567' });
+  if (db.prepare('SELECT id FROM users WHERE phone = ? AND phone_verified_at IS NOT NULL AND id != ?').get(phone, req.user.id)) {
+    return res.status(409).json({ error: 'phone_taken', message: 'ئەم ژمارەیە پێشتر بۆ هەژمارێکی تر پشتڕاستکراوەتەوە.' });
+  }
   try {
-    res.json(await telegramVerify.createLink(req.user.id));
+    res.json(await telegramVerify.createLink(req.user.id, phone));
   } catch (e) {
     console.error('[telegram] createLink:', e.message);
     res.status(502).json({ error: 'telegram_unavailable', message: 'پەیوەندی لەگەڵ Telegram سەرکەوتوو نەبوو. تکایە دووبارە هەوڵبدەرەوە.' });
