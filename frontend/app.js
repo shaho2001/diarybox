@@ -847,14 +847,8 @@ function renderBuilder() {
         <button class="btn ghost small" ${state.aiLoadingBuilderSuggestion ? 'disabled' : ''} onclick="suggestBoxAI()">${state.aiLoadingBuilderSuggestion ? '⏳ داواکردنی پێشنیار...' : '💡 پێشنیاری ناوەڕۆکی بۆکس وەربگرە'}</button>
         <button class="btn ghost small" ${state.aiLoadingBuilderImage ? 'disabled' : ''} onclick="generateBuilderImage()">${state.aiLoadingBuilderImage ? '⏳ دروستکردنی وێنە...' : '🎨 وێنەی بۆکسەکە بە AI دروست بکە'}</button>
       </div>
-      ${state.aiLoadingBuilderSuggestion ? `<div class="skeleton" style="height:70px; margin-top:14px;"></div>` : ''}
-      ${state.builderAiSuggestion ? `
-        <div style="margin-top:14px; padding:14px; background:var(--paper); border-radius:12px; border:1px solid var(--border);">
-          <div style="font-weight:800; margin-bottom:4px;">${escapeHtml(state.builderAiSuggestion.title || '')}</div>
-          <div style="font-size:13px; color:var(--ink-soft); margin-bottom:8px;">${escapeHtml(state.builderAiSuggestion.description || '')}</div>
-          ${(state.builderAiSuggestion.items || []).length ? `<ul style="margin:0 0 10px; padding-right:18px; font-size:13px;">${state.builderAiSuggestion.items.map(i => `<li>${escapeHtml(i)}</li>`).join('')}</ul>` : ''}
-          <button class="btn small" onclick="acceptAiSuggestion()">بەکارهێنانی ئەم پێشنیارە</button>
-        </div>` : ''}
+      ${state.aiLoadingBuilderSuggestion ? `<div class="skeleton" style="height:70px; margin-top:14px;"></div><div class="meta" style="margin-top:6px;">AI بیر دەکاتەوە... لەوانەیە تا خولەکێک بخایەنێت.</div>` : ''}
+      ${renderAiSuggestionCard()}
       ${state.aiLoadingBuilderImage ? `<div class="skeleton" style="width:100%; max-width:280px; aspect-ratio:1; margin-top:14px;"></div>` : ''}
       ${state.builderAiImage ? `<img src="${fileUrl(state.builderAiImage)}" alt="وێنەی AI ی بۆکس" style="width:100%; max-width:280px; border-radius:12px; margin-top:14px; display:block;">` : ''}
     </div>
@@ -869,26 +863,68 @@ function renderBuilder() {
   </div>`;
 }
 
+function renderAiSuggestionCard() {
+  const s = state.builderAiSuggestion;
+  if (!s) return '';
+  const picks = s.picks || [];
+  const inBox = p => p.kind === 'product' ? !!state.cart[p.id] : !!state.builderSel[p.id];
+  const missing = picks.filter(p => !inBox(p));
+  return `
+    <div class="ai-sug">
+      <div class="ai-sug-title">${escapeHtml(s.title || '')}</div>
+      ${s.description ? `<div class="ai-sug-desc">${escapeHtml(s.description)}</div>` : ''}
+      ${picks.length ? `
+        <div class="ai-sug-h">🎁 ئایتمە گونجاوەکان لە دیاری بۆکس</div>
+        <div class="ai-picks">${picks.map(p => `
+          <span class="ai-pick ${inBox(p) ? 'on' : ''}">${inBox(p) ? '✓ ' : ''}${escapeHtml(p.label)}
+            <small class="num">${money(p.price)}${p.store_name ? ` · ${escapeHtml(p.store_name)}` : ''}</small></span>`).join('')}
+        </div>` : ''}
+      ${(s.tips || []).length ? `<div class="ai-sug-h">📝 ڕێنمایی</div><ul class="ai-list">${s.tips.map(t => `<li>${escapeHtml(t)}</li>`).join('')}</ul>` : ''}
+      ${(s.ideas || []).length ? `<div class="ai-sug-h">✨ بیرۆکەی زیاتر</div><ul class="ai-list">${s.ideas.map(t => `<li>${escapeHtml(t)}</li>`).join('')}</ul>` : ''}
+      <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:10px;">
+        ${missing.length ? `<button class="btn small" onclick="acceptAiSuggestion()">➕ ئەم ${missing.length} ئایتمە بخە ناو بۆکسەکەم</button>` : (picks.length ? `<span class="meta">✓ هەموو ئایتمەکان لە بۆکسەکەتدان</span>` : '')}
+        <button class="btn ghost small" onclick="state.builderAiSuggestion=null; render();">داخستن</button>
+      </div>
+      ${s.source === 'local' ? `<div class="meta" style="margin-top:8px;">ℹ️ AI ئێستا سەرقاڵ بوو، ئەم پێشنیارە بەپێی هەڵبژاردنەکانت ئامادەکرا.</div>` : ''}
+    </div>`;
+}
+
 async function suggestBoxAI() {
-  const chosen = builderItems().filter(i => state.builderSel[i.id]).map(i => i.label).join('، ');
-  const notes = [chosen, state.builderNotes].filter(Boolean).join(' — ');
-  if (!notes.trim()) { toast('تکایە سەرەتا هەندێک ئایتم هەڵبژێرە یان تێبینی بنووسە'); return; }
+  const selectedIds = builderItems().filter(i => state.builderSel[i.id]).map(i => i.id);
+  const productIds = cartList().map(p => p.id);
+  const notes = (state.builderNotes || '').trim();
+  if (!notes && !selectedIds.length && !productIds.length) {
+    toast('تکایە سەرەتا هەندێک ئایتم هەڵبژێرە یان بنووسە بۆ کێیە و بۆ چ بۆنەیەکە');
+    return;
+  }
   state.aiLoadingBuilderSuggestion = true;
+  state.builderAiSuggestion = null;
   render();
   try {
-    const data = await api('/ai/suggest-box', { method: 'POST', body: { notes } });
+    const data = await api('/ai/suggest-box', { method: 'POST', body: { notes, selectedIds, productIds } });
     state.builderAiSuggestion = data.suggestion;
   } catch (e) { toast(e.message, 'error'); }
   state.aiLoadingBuilderSuggestion = false;
   render();
 }
 
+/** Puts the suggested items into the box: Diari Box items are ticked, store products go to the cart. */
 function acceptAiSuggestion() {
   const s = state.builderAiSuggestion;
   if (!s) return;
-  const itemsText = (s.items || []).join('، ');
-  state.builderNotes = [s.title, s.description, itemsText].filter(Boolean).join('\n');
-  toast('پێشنیارەکە زیادکرا بۆ خانەی تێبینی');
+  let added = 0;
+  for (const p of s.picks || []) {
+    if (p.kind === 'product') {
+      if (state.cart[p.id] || cartList().length >= 50) continue;
+      state.cart[p.id] = { id: p.id, name: p.label, price: p.price, store_id: p.store_id, store_name: p.store_name, image_path: p.image_path || null };
+      added++;
+    } else if (!state.builderSel[p.id] && builderItems().some(i => i.id === p.id)) {
+      state.builderSel[p.id] = true;
+      added++;
+    }
+  }
+  saveCart();
+  toast(added ? `${added} ئایتم زیادکرا بۆ بۆکسەکەت 🎁` : 'ئەم ئایتمانە پێشتر لە بۆکسەکەتدان', added ? 'success' : undefined);
   render();
 }
 
