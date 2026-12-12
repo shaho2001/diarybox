@@ -1,0 +1,32 @@
+# Render Blueprint — https://render.com/docs/blueprint-spec
+# Free plan: good for testing only. The disk is temporary, so the database and
+# uploaded photos are erased on every restart/deploy, and the service sleeps when idle.
+# For real customers switch to plan: starter and add the disk block below.
+services:
+  - type: web
+    name: diaribox
+    runtime: node
+    plan: free
+    region: frankfurt
+    rootDir: backend
+    buildCommand: npm ci --omit=dev
+    startCommand: npm start
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: "24"
+      - key: TZ
+        value: Asia/Baghdad
+      - key: JWT_SECRET
+        generateValue: true
+      - key: ADMIN_EMAIL
+        sync: false   # Render asks for it on first setup (kept out of the public repo)
+    # Paid plan only — keeps data between deploys:
+    # disk:
+    #   name: data
+    #   mountPath: /var/data
+    #   sizeGB: 1
+    # and add env vars DATA_DIR=/var/data and UPLOADS_DIR=/var/data/uploads

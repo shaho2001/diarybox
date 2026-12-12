@@ -16,7 +16,7 @@ const PAYABLE_STATUSES = ['approved'];
 
 /** Public base URL used for provider callbacks/redirects. Set PUBLIC_URL in production. */
 function baseUrl(req) {
-  return (process.env.PUBLIC_URL || `${req.protocol}://${req.get('host')}`).replace(/\/$/, '');
+  return (process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL || `${req.protocol}://${req.get('host')}`).replace(/\/$/, '');
 }
 function frontendUrl(req) {
   return (process.env.FRONTEND_URL || baseUrl(req)).replace(/\/$/, '');

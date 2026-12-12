@@ -68,6 +68,11 @@ npm test
 
 ## ٢. بەرزکردنەوە (production)
 
+**ئاسانترین ڕێگا — Render Blueprint:** لە render.com ← New ← Blueprint ← ئەم repo ـیە هەڵبژێرە ← `ADMIN_EMAIL` بنووسە ← Apply.
+فایلی `render.yaml` هەموو شتێک ڕێکدەخات (Node 24، JWT_SECRET ی هەڕەمەکی، health check). پلانی free تەنها بۆ تاقیکردنەوەیە: داتا لە هەر restart/deploy ـێکدا دەسڕێتەوە؛ بۆ کڕیاری ڕاستەقینە بگۆڕە بۆ starter + disk (لە `render.yaml` ڕوونکراوەتەوە).
+
+بە دەستی:
+
 1. فۆڵدەری `backend` لەسەر Railway / Render / هەر سێرڤەرێکی Node بەرزبکەرەوە (فەرمان: `npm start`).
 2. گۆڕاوەکانی `.env.example` لە Variables دابنێ، لەگەڵ `NODE_ENV=production`.
 3. **persistent volume** زیاد بکە (بۆ نموونە `/data`) و `DATA_DIR=/data` و `UPLOADS_DIR=/data/uploads` دابنێ، ئەگەرنا لە هەر deploy ـێکدا داتا دەفەوتێت.
