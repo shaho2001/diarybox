@@ -69,7 +69,7 @@ app.use('/api', (req, res) => res.status(404).json({ error: 'not_found', message
 // When the frontend is served from here, the API is on the same origin, so config.js points to "".
 app.get('/config.js', (req, res) => {
   res.type('application/javascript').set('Cache-Control', 'no-cache')
-    .send(`window.API_BASE = ${JSON.stringify(config.PUBLIC_API_BASE)};\n`);
+    .send(`window.API_BASE = ${JSON.stringify(config.PUBLIC_API_BASE)};\nwindow.CONTACT_EMAIL = ${JSON.stringify(process.env.CONTACT_EMAIL || '')};\n`);
 });
 app.use(express.static(path.join(__dirname, '..', 'frontend'), {
   index: 'index.html',

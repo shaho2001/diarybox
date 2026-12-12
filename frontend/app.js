@@ -369,7 +369,8 @@ function openMoreSheet() {
       ${tile('t-slate', dark ? '☀️' : '🌙', dark ? 'ڕووکاری ڕوون' : 'ڕووکاری تاریک', 'sheetGo(toggleTheme)')}
       ${canInstall ? tile('t-indigo', '📲', 'دامەزراندنی ئەپ', 'sheetGo(installApp)') : ''}
       ${tile('t-rose danger', '🚪', 'چوونەدەرەوە', 'sheetGo(() => logout())')}
-    </div>`, 'زیاتر');
+    </div>
+    <div class="auth-legal" style="margin-top:12px;"><a href="/privacy.html" target="_blank" rel="noopener">سیاسەتی تایبەتمەندی</a> · <a href="/terms.html" target="_blank" rel="noopener">مەرجەکانی بەکارهێنان</a></div>`, 'زیاتر');
 }
 
 /* ============ auth ============ */
@@ -439,6 +440,7 @@ function renderAuth() {
       <div class="auth-switch">
         ${isLogin ? `هەژمارت نییە؟ <a onclick="switchAuthMode('register')">هەژمارێکی نوێ دروست بکە</a>` : `هەژمارت هەیە؟ <a onclick="switchAuthMode('login')">بچۆرەژوورەوە</a>`}
       </div>` : ''}
+      <div class="auth-legal">بە بەردەوامبوون، ڕازی دەبیت بە <a href="/terms.html" target="_blank" rel="noopener">مەرجەکانی بەکارهێنان</a> و <a href="/privacy.html" target="_blank" rel="noopener">سیاسەتی تایبەتمەندی</a>.</div>
     </div>
   </div>`;
 }

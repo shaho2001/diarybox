@@ -944,3 +944,7 @@ tr:hover td{background:var(--surface-2);}
 .ai-pick small { color:var(--ink-soft); font-size:11px; }
 .ai-pick.on { border-style:solid; border-color:var(--primary); background:var(--primary-tint); }
 .ai-list { margin:0; padding-right:18px; font-size:13px; line-height:1.8; }
+
+/* links to the legal pages under the sign-in form */
+.auth-legal { margin-top:18px; font-size:12px; color:var(--ink-soft); text-align:center; line-height:1.8; }
+.auth-legal a { color:var(--primary); font-weight:600; }

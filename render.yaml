@@ -37,6 +37,8 @@ services:
         sync: false
       - key: POLLINATIONS_API_KEY
         sync: false
+      - key: CONTACT_EMAIL
+        sync: false
     # Paid plan only — keeps data between deploys:
     # disk:
     #   name: data
