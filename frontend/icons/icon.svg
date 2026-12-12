@@ -1,23 +1,23 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#2E5241"/><stop offset="1" stop-color="#16261F"/>
+      <stop offset="0" stop-color="#7B4DFF"/><stop offset="1" stop-color="#2A1B7A"/>
     </linearGradient>
     <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#E3BF7A"/><stop offset="1" stop-color="#B98A3C"/>
+      <stop offset="0" stop-color="#FFD27A"/><stop offset="1" stop-color="#F08A24"/>
     </linearGradient>
   </defs>
   <rect width="512" height="512" fill="url(#bg)"/>
   <g transform="translate(256 270)">
     <!-- bow -->
-    <path d="M0 -92 C -30 -150 -104 -150 -96 -112 C -90 -86 -40 -88 0 -92 Z" fill="none" stroke="#F2E4C7" stroke-width="16" stroke-linejoin="round"/>
-    <path d="M0 -92 C 30 -150 104 -150 96 -112 C 90 -86 40 -88 0 -92 Z" fill="none" stroke="#F2E4C7" stroke-width="16" stroke-linejoin="round"/>
+    <path d="M0 -92 C -30 -150 -104 -150 -96 -112 C -90 -86 -40 -88 0 -92 Z" fill="none" stroke="#FFE3A3" stroke-width="16" stroke-linejoin="round"/>
+    <path d="M0 -92 C 30 -150 104 -150 96 -112 C 90 -86 40 -88 0 -92 Z" fill="none" stroke="#FFE3A3" stroke-width="16" stroke-linejoin="round"/>
     <!-- lid -->
     <rect x="-118" y="-92" width="236" height="52" rx="12" fill="url(#gold)"/>
     <!-- box -->
     <rect x="-100" y="-40" width="200" height="140" rx="12" fill="url(#gold)"/>
     <rect x="-100" y="-40" width="200" height="16" fill="#000" opacity="0.12"/>
     <!-- ribbon -->
-    <rect x="-17" y="-92" width="34" height="192" fill="#A63D40"/>
+    <rect x="-17" y="-92" width="34" height="192" fill="#E5484D"/>
   </g>
 </svg>
