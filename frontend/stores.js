@@ -237,6 +237,7 @@ async function loadMyStoreOrders() {
   try {
     const data = await api('/stores/mine/orders');
     state.myStoreOrders = data.orders;
+    state.myStoreSummary = data.summary || null;
     if (state.view === 'myStore' && state.myStoreTab === 'orders') render();
   } catch (e) { /* silent */ }
 }
@@ -451,7 +452,14 @@ async function deleteProduct(id) {
 function renderMyStoreOrders() {
   const list = state.myStoreOrders || [];
   if (list.length === 0) return '<div class="empty">هێشتا هیچ داواکاریەکی پەسەندکراو کاڵای تۆی تێدا نییە.</div>';
-  return list.map(o => `
+  const sm = state.myStoreSummary;
+  const summary = sm ? `
+    <div class="store-sum">
+      <div><span>کۆی فرۆشتن</span><b class="num">${money(sm.gross)}</b></div>
+      <div class="neg"><span>🎮 داشکاندنی سپۆنسەر</span><b class="num">${money(sm.discount)}</b></div>
+      <div class="net"><span>بۆت دەمێنێتەوە</span><b class="num">${money(sm.net)}</b></div>
+    </div>` : '';
+  return summary + list.map(o => `
     <div class="order-row">
       <div class="row-between" style="margin:0 0 8px;">
         <b>داواکاری <span class="num">#${escapeHtml(o.short)}</span></b>
@@ -460,7 +468,10 @@ function renderMyStoreOrders() {
           ${o.payment_status === 'paid' ? '<span class="badge approved">پارە دراوە</span>' : ''}
         </span>
       </div>
-      ${o.items.map(i => `<div class="code-row"><span>${escapeHtml(i.name)}${i.sponsored ? ` <span class="badge pending">🎮 داشکاندنی ${Number(o.sponsor_percent || 0)}٪ی سپۆنسەر</span>` : ''}</span><span class="num">${money(i.price)}</span></div>`).join('')}
+      ${o.items.map(i => `<div class="code-row"><span>${escapeHtml(i.name)}${i.sponsored && o.discount_amount ? ` <span class="badge pending">🎮 سپۆنسەر${o.sponsor_percent ? ` ${Number(o.sponsor_percent)}٪` : ''}</span>` : ''}</span><span class="num">${money(i.price)}</span></div>`).join('')}
+      ${o.discount_amount ? `
+      <div class="code-row" style="color:var(--rose);"><span>🎮 داشکاندنی براوەی یاری${o.sponsor_percent ? ` (${Number(o.sponsor_percent)}٪)` : ''}</span><span class="num">${money(o.discount_amount)}</span></div>
+      <div class="code-row"><b>بۆت دەمێنێتەوە</b><b class="num">${money(o.net)}</b></div>` : ''}
       <div class="meta">${fmtDateTime(o.created_at)} · کۆی کاڵاکانت: <b class="num">${money(o.total)}</b></div>
     </div>`).join('');
 }

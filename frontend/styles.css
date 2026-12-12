@@ -789,3 +789,13 @@ tr:hover td{background:var(--surface-2);}
 .review-card{overflow:hidden; border-radius:20px; background:var(--surface); border:1px solid var(--line); box-shadow:var(--shadow-xs);}
 .store-intro{text-align:center; padding:20px 6px 18px;}
 .builder-stores{background:var(--surface-2); border-color:transparent; box-shadow:none;}
+
+/* store owner: sales summary */
+.store-sum { display:grid; grid-template-columns:repeat(3,1fr); gap:10px; margin:0 0 14px; }
+.store-sum > div { background:var(--surface); border:1px solid var(--line); border-radius:16px; padding:12px 14px; display:flex; flex-direction:column; gap:4px; }
+.store-sum span { font-size:12.5px; color:var(--ink-soft); }
+.store-sum b { font-size:17px; }
+.store-sum .neg b { color:var(--rose); }
+.store-sum .net { background:linear-gradient(135deg,var(--primary),var(--primary-2)); border-color:transparent; }
+.store-sum .net span, .store-sum .net b { color:#fff; }
+@media (max-width:520px) { .store-sum { grid-template-columns:1fr 1fr; } .store-sum .net { grid-column:1 / -1; } }

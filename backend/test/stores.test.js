@@ -175,6 +175,21 @@ test('a store-sponsored game code only discounts that store\'s products', async 
   assert.deepEqual(rows.find(x => x.store_id === store.id).sponsored, 1);
   assert.deepEqual(rows.find(x => x.store_id === store2.id).sponsored, 0);
 
+  // once approved, the sponsor store sees the same percent and the exact dinar amount it bears;
+  // the other store in the box bears nothing
+  await call('PATCH', `/orders/${r.data.order.id}/status`, { token: admin.token, body: { status: 'approved' } });
+  const mine = (await call('GET', '/stores/mine/orders', { token: seller.token })).data;
+  const so = mine.orders.find(o => o.id === r.data.order.id);
+  assert.equal(so.sponsor_percent, 50);
+  assert.equal(so.total, 20000);
+  assert.equal(so.discount_amount, 10000);
+  assert.equal(so.net, 10000);
+  assert.equal(mine.summary.discount, 10000);
+  assert.equal(mine.summary.net, mine.summary.gross - 10000);
+  const other = (await call('GET', '/stores/mine/orders', { token: seller2.token })).data.orders.find(o => o.id === r.data.order.id);
+  assert.equal(other.discount_amount, 0);
+  assert.equal(other.net, 15000);
+
   // rejecting the order gives the code back
   await call('PATCH', `/orders/${r.data.order.id}/status`, { token: admin.token, body: { status: 'rejected' } });
   assert.equal(db.prepare("SELECT used FROM game_discount_codes WHERE id = 'c1'").get().used, 0);

@@ -222,24 +222,32 @@ router.get('/mine/orders', requireAuth, (req, res) => {
      WHERE i.store_id = ? AND o.status = 'approved'
      ORDER BY o.created_at DESC, o.rowid DESC, i.rowid ASC LIMIT 1000`
   ).all(store.id);
-  const sponsorPct = {};
+  // The sponsored discount this store bears: the exact amount saved on the order at checkout.
+  const sponsor = {};
   db.prepare(
-    `SELECT o.id, c.percent FROM orders o JOIN game_discount_codes c ON c.code = o.discount_code
+    `SELECT o.id, o.discount_amount, c.percent FROM orders o LEFT JOIN game_discount_codes c ON c.code = o.discount_code
      WHERE o.sponsor_store_id = ? AND o.status = 'approved'`
-  ).all(store.id).forEach(r => { sponsorPct[r.id] = r.percent; });
+  ).all(store.id).forEach(r => { sponsor[r.id] = { percent: r.percent || null, amount: r.discount_amount || 0 }; });
   const byOrder = new Map();
   for (const r of rows) {
     if (!byOrder.has(r.order_id)) {
       byOrder.set(r.order_id, {
         id: r.order_id, short: r.order_id.slice(0, 8), status: r.status, payment_status: r.payment_status,
-        delivered: !!r.delivered, created_at: r.created_at, sponsor_percent: sponsorPct[r.order_id] || null, items: [], total: 0,
+        delivered: !!r.delivered, created_at: r.created_at, sponsor_percent: sponsor[r.order_id] ? sponsor[r.order_id].percent : null,
+        discount_amount: sponsor[r.order_id] ? sponsor[r.order_id].amount : 0, items: [], total: 0, net: 0,
       });
     }
     const o = byOrder.get(r.order_id);
     o.items.push({ name: r.name, price: r.price, sponsored: !!r.sponsored });
     o.total += r.price;
   }
-  res.json({ orders: [...byOrder.values()] });
+  const orders = [...byOrder.values()];
+  const summary = { gross: 0, discount: 0, net: 0, count: orders.length };
+  for (const o of orders) {
+    o.net = Math.max(0, o.total - o.discount_amount);
+    summary.gross += o.total; summary.discount += o.discount_amount; summary.net += o.net;
+  }
+  res.json({ orders, summary });
 });
 
 /* ===================== admin review ===================== */
