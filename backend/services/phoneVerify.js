@@ -1,6 +1,9 @@
 // Phone number verification with a one-time code sent over WhatsApp (WhatsApp Cloud API by Meta).
 //   whatsapp — WHATSAPP_TOKEN + WHATSAPP_PHONE_NUMBER_ID (+ an approved "authentication" template,
 //              WHATSAPP_TEMPLATE, default "verification_code", language WHATSAPP_TEMPLATE_LANG, default "en").
+//   telegram — TELEGRAM_BOT_TOKEN: free; the number is shared from the user's own Telegram account
+//              (services/telegramVerify.js). People without Telegram may type their number instead;
+//              it is then kept as unverified.
 //   test     — OTP_TEST_MODE=1 outside production: the code is returned to the browser (no message sent).
 //   off      — neither: the phone number is only collected, not verified.
 const crypto = require('crypto');
@@ -14,6 +17,7 @@ const TIMEOUT_MS = 15000;
 
 function mode() {
   if (process.env.WHATSAPP_TOKEN && process.env.WHATSAPP_PHONE_NUMBER_ID) return 'whatsapp';
+  if (process.env.TELEGRAM_BOT_TOKEN) return 'telegram';
   if (process.env.OTP_TEST_MODE === '1' && !isProd) return 'test';
   return 'off';
 }
@@ -85,9 +89,10 @@ async function startVerification(user, rawPhone) {
   if (taken) throw new PhoneError('phone_taken', 'ئەم ژمارەیە پێشتر بۆ هەژمارێکی تر پشتڕاستکراوەتەوە.', 409);
 
   const m = mode();
-  if (m === 'off') {
-    // No way to verify yet: keep the number so the team can still reach the customer.
-    db.prepare('UPDATE users SET phone = ? WHERE id = ?').run(phone, user.id);
+  if (m === 'off' || m === 'telegram') {
+    // No code to send (off), or the user has no Telegram: keep the number so the team can still reach
+    // the customer. A different number than the verified one is no longer verified.
+    if (phone !== user.phone) db.prepare('UPDATE users SET phone = ?, phone_verified_at = NULL WHERE id = ?').run(phone, user.id);
     return { mode: m, phone, saved: true };
   }
 
@@ -140,7 +145,8 @@ function confirmVerification(user, rawCode) {
 /** True while this account still has to go through the phone step. */
 function needsPhone(u) {
   if (!u) return false;
-  return mode() === 'off' ? !u.phone : !u.phone_verified_at;
+  const m = mode();
+  return m === 'off' || m === 'telegram' ? !u.phone : !u.phone_verified_at;
 }
 
 module.exports = { mode, normalizePhone, startVerification, confirmVerification, needsPhone, PhoneError };

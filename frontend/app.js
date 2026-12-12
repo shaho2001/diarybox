@@ -1965,7 +1965,7 @@ function renderAdminRequests(list) {
           ${o.image_path ? `<a href="${fileUrl(o.image_path)}" target="_blank" rel="noopener"><img src="${fileUrl(o.image_path)}" alt="" class="order-thumb" loading="lazy"></a>` : ''}
           <div style="min-width:0;">
             <div style="font-weight:800;">${escapeHtml(o.title)} <span class="meta num">#${escapeHtml(o.id.slice(0, 8))}</span></div>
-            <div class="meta">👤 ${escapeHtml(o.owner_name)} · ${escapeHtml(o.owner_phone || 'بێ ژمارە')} · ${escapeHtml(o.owner_email || '')}</div>
+            <div class="meta">👤 ${escapeHtml(o.owner_name)} · ${escapeHtml(o.owner_phone || 'بێ ژمارە')}${o.owner_phone ? (o.owner_phone_verified ? ' <span title="ژمارەکە پشتڕاستکراوەتەوە" style="color:var(--success,#16a34a)">✓</span>' : ' <span class="meta" title="ژمارەکە پشتڕاست نەکراوەتەوە">(پشتڕاست نەکراوە)</span>') : ''} · ${escapeHtml(o.owner_email || '')}</div>
             ${!o.for_other && o.owner_address ? `<div class="meta">📍 ${escapeHtml(o.owner_address)}</div>` : ''}
             ${o.for_other ? `<div class="meta">🎁 بۆ: ${escapeHtml(o.recipient_name || '')} · ${escapeHtml(o.recipient_phone || '')} · ${escapeHtml(o.recipient_address || '')}</div>` : ''}
             <div class="meta">${o.original_price ? `<s class="num">${money(o.original_price)}</s> ` : ''}<span class="num" style="font-weight:700; color:var(--green);">${money(o.price)}</span>${o.discount_code ? ` · 🎟️ ${escapeHtml(o.discount_code)}` : ''} · ${fmtDateTime(o.created_at)} · ${o.type === 'quiz' ? 'پرسیار' : 'بۆکسی تایبەت'}</div>

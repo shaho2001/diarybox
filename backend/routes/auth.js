@@ -8,6 +8,7 @@ const db = require('../db/db');
 const { JWT_SECRET, ADMIN_EMAIL, UPLOADS_DIR } = require('../config');
 const social = require('../services/socialAuth');
 const phoneVerify = require('../services/phoneVerify');
+const telegramVerify = require('../services/telegramVerify');
 const { requireAuth } = require('../middleware/auth');
 const { rateLimit } = require('../middleware/rateLimit');
 const { imageUpload, removeUpload } = require('../middleware/upload');
@@ -241,6 +242,25 @@ router.post('/phone/verify', requireAuth, verifyLimiter, (req, res) => {
   res.json({ ok: true, user: publicUser(db.prepare('SELECT * FROM users WHERE id = ?').get(user.id)) });
 });
 
+// POST /api/auth/phone/telegram  — a one-time t.me link that opens the verification bot
+const telegramLimiter = rateLimit({ name: 'phone-telegram', windowMs: 60 * 60 * 1000, max: 30, key: req => (req.user ? req.user.id : req.ip) });
+router.post('/phone/telegram', requireAuth, telegramLimiter, wrap(async (req, res) => {
+  if (phoneVerify.mode() !== 'telegram') return res.status(400).json({ error: 'telegram_off', message: 'پشتڕاستکردنەوە بە Telegram چالاک نییە.' });
+  try {
+    res.json(await telegramVerify.createLink(req.user.id));
+  } catch (e) {
+    console.error('[telegram] createLink:', e.message);
+    res.status(502).json({ error: 'telegram_unavailable', message: 'پەیوەندی لەگەڵ Telegram سەرکەوتوو نەبوو. تکایە دووبارە هەوڵبدەرەوە.' });
+  }
+}));
+
+// GET /api/auth/phone/telegram/:token  — the browser polls this while the user is in Telegram
+router.get('/phone/telegram/:token', requireAuth, (req, res) => {
+  const s = telegramVerify.linkStatus(req.user.id, req.params.token);
+  if (s.state === 'done') s.user = publicUser(db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id));
+  res.json(s);
+});
+
 // GET /api/auth/me
 router.get('/me', requireAuth, (req, res) => {
   const user = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
@@ -258,7 +278,7 @@ router.put('/me', requireAuth, (req, res) => {
   let phone = user.phone;
   if (body.phone !== undefined && str(body.phone, 30) !== user.phone) {
     if (phoneVerify.mode() !== 'off') {
-      return res.status(400).json({ error: 'phone_needs_verification', message: 'بۆ گۆڕینی ژمارەی مۆبایل، دەبێت ژمارە نوێیەکە بە WhatsApp پشتڕاست بکەیتەوە.' });
+      return res.status(400).json({ error: 'phone_needs_verification', message: 'بۆ گۆڕینی ژمارەی مۆبایل، لە پرۆفایلەکەت دوگمەی «گۆڕین» دابگرە.' });
     }
     phone = str(body.phone, 30);
   }

@@ -948,3 +948,15 @@ tr:hover td{background:var(--surface-2);}
 /* links to the legal pages under the sign-in form */
 .auth-legal { margin-top:18px; font-size:12px; color:var(--ink-soft); text-align:center; line-height:1.8; }
 .auth-legal a { color:var(--primary); font-weight:600; }
+
+/* Telegram phone verification */
+.phone-icon.tg{background:linear-gradient(135deg,#2AABEE,#229ED9); box-shadow:0 14px 30px -12px rgba(34,158,217,.7);}
+.phone-icon.plain{background:var(--primary-tint); box-shadow:none; font-size:34px;}
+.btn.tg{background:linear-gradient(135deg,#2AABEE,#229ED9); box-shadow:0 12px 26px -12px rgba(34,158,217,.8); text-decoration:none; margin-top:14px; display:flex; align-items:center; justify-content:center; gap:6px;}
+.tg-steps{margin:4px 0 2px; padding-inline-start:20px; text-align:start; font-size:14px; line-height:2; color:var(--ink-soft);}
+.tg-steps b{color:var(--ink);}
+.tg-wait{margin-top:12px; font-size:13px; color:var(--ink-soft); text-align:center; line-height:1.8;}
+.tg-wait .spinner{margin-inline-end:6px;}
+.tg-wait .spinner{border-color:var(--border); border-top-color:#229ED9;}
+.tg-alt{margin-top:14px;}
+.tg-note{margin-top:12px; font-size:12px; color:var(--ink-soft); line-height:1.8;}

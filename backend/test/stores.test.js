@@ -15,6 +15,7 @@ Object.assign(process.env, {
   FRONTEND_ORIGIN: '',
   DISABLE_RATE_LIMIT: '1',
   SMTP_HOST: '',
+  TELEGRAM_BOT_TOKEN: '',
 });
 
 const { app } = require('../server');

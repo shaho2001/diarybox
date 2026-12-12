@@ -13,6 +13,7 @@ process.env.ADMIN_EMAIL = 'owner@test.local';
 process.env.FRONTEND_ORIGIN = '';
 process.env.DISABLE_RATE_LIMIT = '1';
 process.env.SMTP_HOST = '';
+process.env.TELEGRAM_BOT_TOKEN = '';
 
 const { app } = require('../server');
 const db = require('../db/db');

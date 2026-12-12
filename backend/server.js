@@ -108,10 +108,12 @@ function start(port = config.PORT) {
   const server = app.listen(port, () => {
     console.log(`دیاری بۆکس backend لەسەر پۆرتی ${server.address().port} کاردەکات (TZ=${process.env.TZ})`);
     startEngine();
+    require('./services/telegramVerify').startPolling();
   });
   const shutdown = signal => {
     console.log(`${signal} وەرگیرا، سێرڤەر دادەخرێت...`);
     stopEngine();
+    require('./services/telegramVerify').stopPolling();
     server.close(() => {
       try { db.close(); } catch (e) { /* ignore */ }
       process.exit(0);

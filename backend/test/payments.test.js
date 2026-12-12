@@ -14,6 +14,7 @@ Object.assign(process.env, {
   FRONTEND_ORIGIN: '',
   DISABLE_RATE_LIMIT: '1',
   SMTP_HOST: '',
+  TELEGRAM_BOT_TOKEN: '',
   PAYMENT_TEST_MODE: '1',
   FIB_CLIENT_ID: 'fib-id',
   FIB_CLIENT_SECRET: 'fib-secret',

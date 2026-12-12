@@ -284,7 +284,7 @@ router.get('/', requireAuth, requireAdmin, (req, res) => {
     params.push(like, like, like, like, like);
   }
   const rows = db.prepare(
-    `SELECT o.*, u.name as owner_name, u.email as owner_email, u.phone as owner_phone, u.address as owner_address
+    `SELECT o.*, u.name as owner_name, u.email as owner_email, u.phone as owner_phone, (u.phone_verified_at IS NOT NULL) as owner_phone_verified, u.address as owner_address
      FROM orders o JOIN users u ON u.id = o.user_id
      ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
      ORDER BY o.created_at DESC, o.rowid DESC LIMIT 500`

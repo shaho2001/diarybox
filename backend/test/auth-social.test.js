@@ -14,6 +14,7 @@ Object.assign(process.env, {
   FRONTEND_ORIGIN: '',
   DISABLE_RATE_LIMIT: '1',
   SMTP_HOST: '',
+  TELEGRAM_BOT_TOKEN: '',
   GOOGLE_CLIENT_ID: 'google-client.apps.googleusercontent.com',
   FACEBOOK_APP_ID: '1234',
   FACEBOOK_APP_SECRET: 'fb-secret',

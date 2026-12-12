@@ -311,3 +311,14 @@ CREATE TABLE IF NOT EXISTS phone_verifications (
   attempts INTEGER NOT NULL DEFAULT 0,
   sent_at TEXT NOT NULL
 );
+
+-- One-time links for verifying a phone number with the Telegram bot (services/telegramVerify.js)
+CREATE TABLE IF NOT EXISTS telegram_links (
+  token TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  tg_user_id INTEGER,               -- the Telegram account that opened the link
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  expires_at TEXT NOT NULL,
+  done_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_telegram_links_tg ON telegram_links(tg_user_id);

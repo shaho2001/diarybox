@@ -15,6 +15,7 @@ async function loadProviders() {
   try { state.providers = await api('/auth/providers'); } catch (e) { /* email sign-in still works */ }
 }
 function hasSocial() { return !!(state.providers.google || state.providers.facebook); }
+function telegramMode() { return state.providers.phoneVerification === 'telegram'; }
 function phoneVerificationOn() { return state.providers.phoneVerification && state.providers.phoneVerification !== 'off'; }
 
 /* ---------- third-party SDKs (loaded only when switched on) ---------- */
@@ -132,7 +133,8 @@ function prettyPhone(p) {
 
 function renderPhoneStep() {
   const st = state.phoneStep;
-  const on = phoneVerificationOn();
+  if (telegramMode() && !st.manual) return renderTelegramStep();
+  const on = phoneVerificationOn() && !telegramMode();
   const first = escapeHtml(((state.user && state.user.name) || '').split(' ')[0]);
   const prefill = st.phone || (state.phoneChange ? '' : ((state.user && state.user.phone) || ''));
   const enter = `
@@ -159,12 +161,13 @@ function renderPhoneStep() {
   return `
   <div class="phone-gate">
     <div class="phone-card">
-      <div class="phone-icon">${WA_ICON_BIG}</div>
+      <div class="phone-icon ${on ? '' : 'plain'}">${on ? WA_ICON_BIG : '📱'}</div>
       <h2>${state.phoneChange ? 'گۆڕینی ژمارەی مۆبایل' : `${first ? `${first}، ` : ''}تەنها یەک هەنگاوی تر ماوە`}</h2>
       <p class="lead-sm">${on
         ? 'ژمارەی مۆبایلەکەت بنووسە، کۆدێکی پشتڕاستکردنەوەت بە WhatsApp بۆ دەنێرین. ئەمە تەنها یەکجارە — جاری داهاتوو ڕاستەوخۆ دەچیتە ژوورەوە.'
         : 'ژمارەی مۆبایلەکەت بنووسە بۆ ئەوەی تیمەکەمان بتوانێت پەیوەندیت پێوە بکات لە کاتی گەیاندندا.'}</p>
       ${st.stage === 'code' ? code : enter}
+      ${telegramMode() ? `<div class="tg-note">⚠️ ئەم ژمارەیە وەک «پشتڕاست نەکراوە» پاشەکەوت دەبێت. <button type="button" class="link-btn" onclick="state.phoneStep.manual=false; state.phoneStep.error=''; render()">گەڕانەوە بۆ Telegram</button></div>` : ''}
       <div class="phone-foot">
         ${state.phoneChange
           ? '<button type="button" class="link-btn" onclick="cancelPhoneChange()">پاشگەزبوونەوە</button>'
@@ -173,6 +176,89 @@ function renderPhoneStep() {
     </div>
   </div>`;
 }
+
+/* ---------- Telegram: the bot reads the number from the user's own Telegram account ---------- */
+function renderTelegramStep() {
+  const st = state.phoneStep;
+  const tg = st.tg || {};
+  const first = escapeHtml(((state.user && state.user.name) || '').split(' ')[0]);
+  const btn = tg.url
+    ? `<a class="btn block tg" href="${escapeHtml(tg.url)}" target="_blank" rel="noopener" onclick="telegramOpened()">${TG_ICON} پشتڕاستکردنەوە بە Telegram</a>`
+    : `<button class="btn block tg" disabled><span class="spinner"></span> ئامادەکردن...</button>`;
+  return `
+  <div class="phone-gate">
+    <div class="phone-card">
+      <div class="phone-icon tg">${TG_ICON_BIG}</div>
+      <h2>${state.phoneChange ? 'گۆڕینی ژمارەی مۆبایل' : `${first ? `${first}، ` : ''}تەنها یەک هەنگاوی تر ماوە`}</h2>
+      <p class="lead-sm">ژمارەی مۆبایلەکەت بە Telegram پشتڕاست بکەرەوە — خۆڕاییە و تەنها دوو کرتەیە. ئەمە تەنها یەکجارە.</p>
+      <ol class="tg-steps">
+        <li>دوگمەی خوارەوە دابگرە، Telegram دەکرێتەوە.</li>
+        <li><b>Start</b> دابگرە.</li>
+        <li>دوگمەی <b>📱 ناردنی ژمارەکەم</b> دابگرە و بگەڕێوە ئێرە.</li>
+      </ol>
+      ${tg.error ? `<div class="auth-error-banner" style="margin-top:12px;">⚠️ ${escapeHtml(tg.error)} <button type="button" class="link-btn" onclick="state.phoneStep.tg=null; render()">دووبارە</button></div>` : btn}
+      ${tg.waiting ? `<div class="tg-wait"><span class="spinner"></span> چاوەڕێی Telegram... دوای ناردنی ژمارەکە خۆکار بەردەوام دەبیت.</div>` : ''}
+      <div class="tg-alt"><button type="button" class="link-btn" onclick="state.phoneStep.manual=true; render()">Telegram م نییە — ژمارەکە دەنووسم</button></div>
+      <div class="phone-foot">
+        ${state.phoneChange
+          ? '<button type="button" class="link-btn" onclick="cancelPhoneChange()">پاشگەزبوونەوە</button>'
+          : '<button type="button" class="link-btn muted" onclick="logout()">چوونەدەرەوە</button>'}
+      </div>
+    </div>
+  </div>`;
+}
+
+let tgPollTimer = null;
+async function loadTelegramLink() {
+  const st = state.phoneStep;
+  st.tg = { loading: true };
+  try {
+    const r = await api('/auth/phone/telegram', { method: 'POST' });
+    st.tg = { url: r.url, token: r.token, expiresAt: Date.now() + (r.expiresIn || 900) * 1000 };
+  } catch (e) {
+    st.tg = { error: e.message };
+  }
+  render();
+}
+function telegramOpened() {
+  const tg = state.phoneStep.tg;
+  if (!tg) return;
+  tg.waiting = true;
+  render();
+  watchTelegram();
+}
+function watchTelegram() {
+  if (tgPollTimer) return;
+  tgPollTimer = setInterval(checkTelegram, 2500);
+}
+function stopTelegramWatch() { clearInterval(tgPollTimer); tgPollTimer = null; }
+async function checkTelegram() {
+  const st = state.phoneStep;
+  const tg = st && st.tg;
+  const onStep = state.user && (state.user.needs_phone || state.phoneChange) && telegramMode() && !st.manual;
+  if (!onStep || !tg || !tg.token) { stopTelegramWatch(); return; }
+  let r;
+  try { r = await api(`/auth/phone/telegram/${encodeURIComponent(tg.token)}`); } catch (e) { return; }
+  if (r.state === 'done') {
+    stopTelegramWatch();
+    state.user = r.user;
+    state.phoneChange = false;
+    state.phoneStep = { stage: 'enter', phone: '', sentTo: '', devCode: null, resendAt: 0, error: '', loading: false };
+    toast('✅ ژمارەکەت پشتڕاستکرایەوە. بەخێربێیت!', 'success');
+    state.view = 'home';
+    render();
+    if (typeof loadFeed === 'function') loadFeed();
+  } else if (r.state === 'expired') {
+    stopTelegramWatch();
+    st.tg = null;            // a fresh link is made on the next render
+    render();
+  } else if (r.opened && !tg.waiting) {
+    tg.waiting = true;
+    render();
+  }
+}
+// coming back from the Telegram app: check at once
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && tgPollTimer) checkTelegram(); });
 
 let resendTimer = null;
 function tickResend() {
@@ -185,6 +271,11 @@ function tickResend() {
 /** Called after every render of the phone step. */
 function mountPhoneStep() {
   const st = state.phoneStep;
+  if (telegramMode() && !st.manual) {
+    if (!st.tg) loadTelegramLink();
+    else if (st.tg.token) watchTelegram();   // also notices a number sent from another device
+    return;
+  }
   if (st.stage === 'code') {
     tickResend();
     if (!resendTimer) resendTimer = setInterval(tickResend, 1000);
@@ -253,9 +344,12 @@ function profilePhoneField(p) {
     <div class="phone-line">
       <span class="num" dir="ltr">${escapeHtml(prettyPhone(p.phone) || '—')}</span>
       ${p.phone_verified ? '<span class="badge approved">✓ پشتڕاستکراوە</span>' : '<span class="badge pending">پشتڕاست نەکراوە</span>'}
-      <button type="button" class="btn ghost small" onclick="startPhoneChange()">گۆڕین</button>
+      <button type="button" class="btn ghost small" onclick="startPhoneChange()">${!p.phone_verified && telegramMode() ? 'پشتڕاستکردنەوە' : 'گۆڕین'}</button>
     </div>`;
 }
 
 const WA_ICON = `<svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2Zm0 18.2c-1.5 0-3-.4-4.3-1.2l-.3-.2-3 .8.8-2.9-.2-.3A8.2 8.2 0 1 1 12 20.2Zm4.5-6.1c-.2-.1-1.5-.7-1.7-.8-.2-.1-.4-.1-.6.1l-.8 1c-.1.2-.3.2-.5.1a6.7 6.7 0 0 1-3.3-2.9c-.2-.4.3-.4.8-1.3.1-.2 0-.3 0-.4l-.8-1.8c-.2-.5-.4-.4-.6-.4h-.5a1 1 0 0 0-.7.3c-.2.3-.9.9-.9 2.2s1 2.6 1.1 2.7c.1.2 1.9 2.9 4.6 4 1.7.7 2.4.8 3.2.7.5-.1 1.5-.6 1.8-1.2.2-.6.2-1.1.1-1.2l-.2-.3Z"/></svg>`;
 const WA_ICON_BIG = WA_ICON.replace('width="18" height="18"', 'width="38" height="38"');
+
+const TG_ICON = `<svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M21.9 4.3 18.7 19.4c-.2 1-.9 1.3-1.7.8l-4.7-3.5-2.3 2.2c-.3.3-.5.5-1 .5l.3-4.8 8.8-7.9c.4-.3-.1-.5-.6-.2L6.6 13.3 2 11.9c-1-.3-1-1 .2-1.5L20.6 3.3c.8-.3 1.6.2 1.3 1Z"/></svg>`;
+const TG_ICON_BIG = TG_ICON.replace('width="18" height="18"', 'width="38" height="38"');
