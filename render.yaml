@@ -1,7 +1,8 @@
 # Render Blueprint — https://render.com/docs/blueprint-spec
-# Free plan: good for testing only. The disk is temporary, so the database and
-# uploaded photos are erased on every restart/deploy, and the service sleeps when idle.
-# For real customers switch to plan: starter and add the disk block below.
+# Free plan: the disk is temporary, so set the BACKUP_S3_* variables — the database and uploaded
+# photos are then copied to S3-compatible storage (e.g. Backblaze B2, free) every few seconds and
+# restored on every start (services/backup.js). Keep the service awake with an uptime monitor that
+# calls /api/health every 5 minutes. (Or use plan: starter with the disk block below.)
 services:
   - type: web
     name: diaribox
@@ -40,6 +41,15 @@ services:
       - key: CONTACT_EMAIL
         sync: false
       - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      # Backups to S3-compatible storage (keeps all data on the free plan)
+      - key: BACKUP_S3_ENDPOINT
+        sync: false
+      - key: BACKUP_S3_BUCKET
+        sync: false
+      - key: BACKUP_S3_KEY_ID
+        sync: false
+      - key: BACKUP_S3_SECRET
         sync: false
     # Paid plan only — keeps data between deploys:
     # disk:

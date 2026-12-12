@@ -145,6 +145,12 @@ router.post(
   requirePhone,
   rateLimit({ name: 'orders', windowMs: 60 * 60 * 1000, max: 20 }),
   upload.single('image'),
+  // an AI image made before a restart may only be in backup storage
+  (req, res, next) => {
+    const p = req.body && req.body.aiImagePath;
+    if (typeof p === 'string' && AI_IMAGE_RE.test(p)) require('../services/backup').ensureLocal(path.basename(p)).catch(() => {}).finally(() => next());
+    else next();
+  },
   (req, res) => {
     const body = req.body || {};
     const type = body.type === 'quiz' || body.type === 'custom' ? body.type : null;

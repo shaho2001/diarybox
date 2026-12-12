@@ -39,6 +39,7 @@ function removeUpload(publicPath) {
   if (!publicPath || typeof publicPath !== 'string' || !publicPath.startsWith('/uploads/')) return;
   const name = path.basename(publicPath);
   fs.promises.unlink(path.join(UPLOADS_DIR, name)).catch(() => {});
+  require('../services/backup').removeRemote(name);
 }
 
 module.exports = { imageUpload, removeUpload };

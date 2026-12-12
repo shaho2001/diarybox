@@ -34,6 +34,8 @@ app.use(express.json({ limit: '100kb' }));
 app.use(express.urlencoded({ extended: false, limit: '100kb' }));
 
 /* ---------- uploaded files ---------- */
+// after a restart, images that are only in backup storage are fetched on first request
+app.use('/uploads', require('./services/backup').uploadsMiddleware);
 app.use('/uploads', express.static(config.UPLOADS_DIR, {
   maxAge: '30d',
   immutable: true, // file names are random UUIDs, so they never change
@@ -109,22 +111,32 @@ function start(port = config.PORT) {
     console.log(`دیاری بۆکس backend لەسەر پۆرتی ${server.address().port} کاردەکات (TZ=${process.env.TZ})`);
     startEngine();
     require('./services/telegramVerify').startPolling();
+    require('./services/backup').startLoop();
   });
-  const shutdown = signal => {
+  const shutdown = async signal => {
     console.log(`${signal} وەرگیرا، سێرڤەر دادەخرێت...`);
     stopEngine();
     require('./services/telegramVerify').stopPolling();
-    server.close(() => {
-      try { db.close(); } catch (e) { /* ignore */ }
-      process.exit(0);
-    });
-    setTimeout(() => process.exit(0), 5000).unref();
+    setTimeout(() => process.exit(0), 25000).unref();
+    server.close();
+    // last copy of the database and images before the disk goes away
+    try { await require('./services/backup').flush(); } catch (e) { console.error('[backup] flush:', e.message); }
+    try { db.close(); } catch (e) { /* ignore */ }
+    process.exit(0);
   };
   process.once('SIGINT', () => shutdown('SIGINT'));
   process.once('SIGTERM', () => shutdown('SIGTERM'));
   return server;
 }
 
-if (require.main === module) start();
+if (require.main === module) {
+  // Always go through boot.js so backups are restored before the database is used.
+  // The database is already open here, so a backup could not be restored first.
+  if (require('./services/backup').enabled()) {
+    console.error('[boot] ⛔ کاتێک backup چالاکە، سێرڤەر بە "npm start" (boot.js) دەستپێبکە، نەک "node server.js".');
+    process.exit(1);
+  }
+  start();
+}
 
 module.exports = { app, start };
