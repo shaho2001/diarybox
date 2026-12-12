@@ -68,6 +68,7 @@
     background:color-mix(in srgb, var(--bg) 88%, transparent);
     backdrop-filter:blur(10px);
     box-shadow:0 1px 0 var(--border), 0 8px 24px -18px rgba(0,0,0,0.25);
+    padding-top:env(safe-area-inset-top, 0px);
   }
   .header-inner{max-width:1040px; margin:0 auto; padding:14px 18px; display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;}
   .brand{display:flex; align-items:center; gap:11px; cursor:pointer;}
@@ -620,3 +621,10 @@ table{min-width:720px;}
 .pay-icon{font-size:22px;}
 .pay-qr{width:220px; height:220px; max-width:100%; image-rendering:pixelated; border-radius:12px; background:#fff; padding:8px; border:1px solid var(--border); margin:0 auto 10px; display:block;}
 .pay-code{font-size:22px; font-weight:700; letter-spacing:2px; margin:8px 0 14px; user-select:all;}
+
+/* ---------- installed app (PWA) ---------- */
+@media (display-mode: standalone){
+  html, body{overscroll-behavior-y:none;}
+  body{-webkit-tap-highlight-color:transparent; -webkit-user-select:none; user-select:none;}
+  input, textarea, .chat-box, .post-text, [contenteditable]{-webkit-user-select:text; user-select:text;}
+}

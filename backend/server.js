@@ -70,7 +70,15 @@ app.get('/config.js', (req, res) => {
   res.type('application/javascript').set('Cache-Control', 'no-cache')
     .send(`window.API_BASE = ${JSON.stringify(config.PUBLIC_API_BASE)};\n`);
 });
-app.use(express.static(path.join(__dirname, '..', 'frontend'), { index: 'index.html', maxAge: config.isProd ? '1h' : 0 }));
+app.use(express.static(path.join(__dirname, '..', 'frontend'), {
+  index: 'index.html',
+  maxAge: config.isProd ? '1h' : 0,
+  setHeaders: (res, filePath) => {
+    // The service worker and manifest must always be re-checked so app updates reach installed phones.
+    if (/[\\/](sw\.js|manifest\.webmanifest)$/.test(filePath)) res.setHeader('Cache-Control', 'no-cache');
+    if (filePath.endsWith('.webmanifest')) res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+  },
+}));
 
 /* ---------- errors ---------- */
 // eslint-disable-next-line no-unused-vars

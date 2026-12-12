@@ -2484,6 +2484,7 @@ async function sendChat() {
   render();
   if (state.user) { refreshUnreadCount(); startNotifPolling(); loadWishlist(); }
   handlePaymentReturn();
+  setupPwa();
   loadGameState();
   // Keep the home banner fresh, and tick any visible countdowns every second.
   setInterval(() => { if (state.view === 'home' && !document.hidden) loadGameState(); }, 15000);
@@ -2493,3 +2494,64 @@ async function sendChat() {
     if (!document.hidden && state.user) { refreshUnreadCount(); loadGameState(); }
   });
 })();
+
+/* =========================================================
+   INSTALLABLE APP (PWA)
+   ========================================================= */
+let deferredInstall = null;
+
+function isStandalone() {
+  return window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+}
+
+function setupPwa() {
+  // Service workers only run on https or localhost; on plain http (e.g. phone over Wi-Fi)
+  // the app still installs to the home screen, it just has no offline cache.
+  if ('serviceWorker' in navigator && window.isSecureContext) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('/sw.js').catch(err => console.warn('SW registration failed', err));
+    });
+  }
+  window.addEventListener('beforeinstallprompt', e => {
+    e.preventDefault();
+    deferredInstall = e;
+    const btn = document.getElementById('installBtn');
+    if (btn) btn.hidden = false;
+  });
+  window.addEventListener('appinstalled', () => {
+    deferredInstall = null;
+    const btn = document.getElementById('installBtn');
+    if (btn) btn.hidden = true;
+    toast('دیاری بۆکس دامەزرا 🎁', 'success');
+  });
+
+  // iPhone/iPad Safari has no install prompt: show the button with instructions instead.
+  const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  if (isIos && !isStandalone()) {
+    const btn = document.getElementById('installBtn');
+    if (btn) btn.hidden = false;
+  }
+}
+
+async function installApp() {
+  if (deferredInstall) {
+    deferredInstall.prompt();
+    try { await deferredInstall.userChoice; } catch (e) {}
+    deferredInstall = null;
+    document.getElementById('installBtn').hidden = true;
+    return;
+  }
+  document.getElementById('modalRoot').innerHTML = `
+  <div class="modal-bg" onclick="if(event.target===this) closeModal()">
+    <div class="modal" role="dialog" aria-modal="true" aria-label="دامەزراندنی ئەپ">
+      <div class="section-title" style="font-size:18px;">📲 دامەزراندنی دیاری بۆکس</div>
+      <ol style="line-height:2.1; padding-inline-start:22px; margin:0 0 16px;">
+        <li>لە <b>Safari</b> دوگمەی <b>Share</b> دابگرە (چوارگۆشە و تیرێک بەرەو سەرەوە)</li>
+        <li><b>Add to Home Screen</b> هەڵبژێرە</li>
+        <li><b>Add</b> دابگرە — ئایکۆنی دیاری بۆکس لەسەر شاشەکەت دەردەکەوێت</li>
+      </ol>
+      <button class="btn" onclick="closeModal()">باشە</button>
+    </div>
+  </div>`;
+}
