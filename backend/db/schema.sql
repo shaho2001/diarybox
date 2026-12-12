@@ -294,3 +294,10 @@ CREATE INDEX IF NOT EXISTS idx_store_products_store ON store_products(store_id);
 CREATE INDEX IF NOT EXISTS idx_store_products_status ON store_products(status);
 CREATE INDEX IF NOT EXISTS idx_order_store_items_order ON order_store_items(order_id);
 CREATE INDEX IF NOT EXISTS idx_order_store_items_store ON order_store_items(store_id);
+
+-- Phase 10: shop settings (single row)
+CREATE TABLE IF NOT EXISTS shop_settings (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  auto_approve_paid INTEGER NOT NULL DEFAULT 1   -- approve paid orders automatically when nothing needs a human
+);
+INSERT OR IGNORE INTO shop_settings (id) VALUES (1);

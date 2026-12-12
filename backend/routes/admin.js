@@ -368,6 +368,20 @@ router.delete('/templates/:id', (req, res) => {
 
 /* ============================== DAILY GAME ============================== */
 
+// GET /api/admin/shop/settings  — shop-wide switches
+router.get('/shop/settings', (req, res) => {
+  const s = db.prepare('SELECT auto_approve_paid FROM shop_settings WHERE id = 1').get() || { auto_approve_paid: 1 };
+  res.json({ settings: { autoApprovePaid: !!s.auto_approve_paid } });
+});
+
+// PUT /api/admin/shop/settings  { autoApprovePaid }
+router.put('/shop/settings', (req, res) => {
+  const on = (req.body || {}).autoApprovePaid;
+  if (typeof on !== 'boolean') return res.status(400).json({ error: 'invalid', message: 'نرخی نادروست.' });
+  db.prepare('INSERT INTO shop_settings (id, auto_approve_paid) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET auto_approve_paid = excluded.auto_approve_paid').run(on ? 1 : 0);
+  res.json({ settings: { autoApprovePaid: on } });
+});
+
 // GET /api/admin/game/settings
 router.get('/game/settings', (req, res) => {
   res.json({ settings: db.prepare('SELECT * FROM game_settings WHERE id = 1').get(), timezone: process.env.TZ });

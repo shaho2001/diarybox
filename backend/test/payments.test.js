@@ -83,11 +83,12 @@ test('all configured methods are offered', async () => {
   assert.deepEqual(ids, ['cod', 'fib', 'stripe', 'test']);
 });
 
-async function newOrder() {
+async function newOrder(note = '', itemIdx = 0) {
   const items = (await call('GET', '/catalog/items')).data.items;
   const form = new FormData();
   form.append('type', 'custom');
-  form.append('itemIds', JSON.stringify([items[0].id]));
+  form.append('itemIds', JSON.stringify([items[itemIdx].id]));
+  if (note) form.append('details', note);
   const r = await realFetch(`${base}/orders`, { method: 'POST', headers: { Authorization: `Bearer ${cust.token}` }, body: form });
   return (await r.json()).order;
 }
@@ -98,13 +99,13 @@ async function payTest(order) {
 }
 
 test('customers can pay when sending the order, but not for someone else\'s or a rejected one', async () => {
-  const order = await newOrder();
+  const order = await newOrder('تکایە کارتێکی سووری تێدا بێت');
   assert.equal(order.status, 'pending');
   assert.equal((await call('POST', `/payments/orders/${order.id}`, { token: owner.token, body: { method: 'test' } })).status, 404);
   const done = await payTest(order);
   assert.equal(done.data.payment.status, 'paid');
   const o = (await call('GET', `/orders/${order.id}`, { token: cust.token })).data.order;
-  assert.equal(o.status, 'pending');
+  assert.equal(o.status, 'pending'); // a written request needs the admin
   assert.equal(o.payment_status, 'paid');
 
   const rejected = await newOrder();
@@ -141,7 +142,7 @@ test('rejecting a paid order flags a refund; the admin records it; it cannot be 
 });
 
 test('a customer canceling a paid order gets a refund; an unfinished payment is closed', async () => {
-  const paid = await newOrder();
+  const paid = await newOrder('شتێکی تایبەت');
   await payTest(paid);
   let c = await call('POST', `/orders/${paid.id}/cancel`, { token: cust.token });
   assert.equal(c.data.order.status, 'canceled');
@@ -215,4 +216,62 @@ test('Stripe: converted to USD cents, verified on return', async () => {
   assert.equal((await call('GET', `/orders/${order.id}`, { token: cust.token })).data.order.payment_status, 'paid');
   const n = (await call('GET', '/notifications', { token: cust.token })).data.notifications;
   assert.ok(n.some(x => x.title.includes('پارەدان')));
+});
+
+test('a paid builder box with available items is approved automatically', async () => {
+  const order = await newOrder();
+  await payTest(order);
+  const o = (await call('GET', `/orders/${order.id}`, { token: cust.token })).data.order;
+  assert.equal(o.status, 'approved');
+  assert.equal(o.auto_approved, 1);
+  const admins = db.prepare("SELECT title FROM notifications WHERE user_id = ? ORDER BY rowid DESC LIMIT 3").all(owner.user.id).map(n => n.title);
+  assert.ok(admins.some(t => t.includes('ئۆتۆماتیکی')), admins.join('|'));
+});
+
+test('paid orders that need a human stay pending, with the reason sent to the admin', async () => {
+  // 1) the customer wrote something we may not stock
+  const noted = await newOrder('مۆمی بۆنی لاڤەندەر');
+  await payTest(noted);
+  let o = (await call('GET', `/orders/${noted.id}`, { token: owner.token })).data.order;
+  assert.equal(o.status, 'pending');
+  assert.match(o.review_reason, /لاڤەندەر/);
+  const n = db.prepare("SELECT title, body FROM notifications WHERE user_id = ? ORDER BY rowid DESC LIMIT 1").get(owner.user.id);
+  assert.match(n.title, /پەسەندکردنی تۆیە/);
+  assert.match(n.body, /لاڤەندەر/);
+
+  // 2) an item became unavailable before the payment arrived
+  const items = (await call('GET', '/catalog/items')).data.items;
+  const gone = await newOrder('', 2);
+  db.prepare('UPDATE box_items SET active = 0 WHERE id = ?').run(items[2].id);
+  await payTest(gone);
+  o = (await call('GET', `/orders/${gone.id}`, { token: owner.token })).data.order;
+  assert.equal(o.status, 'pending');
+  assert.match(o.review_reason, /بەردەست نین/);
+  db.prepare('UPDATE box_items SET active = 1 WHERE id = ?').run(items[2].id);
+
+  // 3) quiz boxes are always picked by hand
+  const form = new FormData();
+  form.append('type', 'quiz'); form.append('title', 'بۆکسی پرسیار'); form.append('quizSize', '1');
+  const quiz = (await (await realFetch(`${base}/orders`, { method: 'POST', headers: { Authorization: `Bearer ${cust.token}` }, body: form })).json()).order;
+  await payTest(quiz);
+  assert.equal((await call('GET', `/orders/${quiz.id}`, { token: owner.token })).data.order.status, 'pending');
+
+  // a manual approval clears the reason
+  o = (await call('PATCH', `/orders/${noted.id}/status`, { token: owner.token, body: { status: 'approved' } })).data.order;
+  assert.equal(o.status, 'approved');
+  assert.equal(o.review_reason, null);
+  assert.equal(o.auto_approved, 0);
+});
+
+test('the admin can switch automatic approval off', async () => {
+  assert.equal((await call('PUT', '/admin/shop/settings', { token: cust.token, body: { autoApprovePaid: false } })).status, 403);
+  let r = await call('PUT', '/admin/shop/settings', { token: owner.token, body: { autoApprovePaid: false } });
+  assert.equal(r.data.settings.autoApprovePaid, false);
+  const order = await newOrder();
+  await payTest(order);
+  const o = (await call('GET', `/orders/${order.id}`, { token: owner.token })).data.order;
+  assert.equal(o.status, 'pending');
+  assert.match(o.review_reason, /ناچالاکە/);
+  r = await call('PUT', '/admin/shop/settings', { token: owner.token, body: { autoApprovePaid: true } });
+  assert.equal((await call('GET', '/admin/shop/settings', { token: owner.token })).data.settings.autoApprovePaid, true);
 });

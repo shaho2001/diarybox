@@ -41,6 +41,9 @@ addColumn('orders', 'paid_at TEXT');
 addColumn('game_discount_codes', 'store_id TEXT');
 addColumn('orders', 'sponsor_store_id TEXT');
 addColumn('orders', 'discount_amount INTEGER');
+// Phase 10: paid orders can be approved automatically; otherwise the reason a human must look
+addColumn('orders', 'auto_approved INTEGER NOT NULL DEFAULT 0');
+addColumn('orders', 'review_reason TEXT');
 
 // Daily game sessions get a local calendar key so "one game per day" works across time zones.
 if (!hasColumn('game_sessions', 'day_key')) {

@@ -48,7 +48,18 @@ function markPaid(paymentId) {
   const order = db.prepare('SELECT o.*, u.name owner_name, u.email owner_email FROM orders o JOIN users u ON u.id = o.user_id WHERE o.id = ?').get(changed.order_id);
   const amount = `${changed.amount.toLocaleString('en-US')} د.ع`;
   notify(order.user_id, 'پارەدان سەرکەوتوو بوو ✅', `پارەی داواکاری "${order.title}" (${amount}) وەرگیرا. سوپاس!`, `/orders/${order.id}`);
-  notifyAllAdmins('پارەدانێکی نوێ 💰', `${order.owner_name} پارەی "${order.title}"ی دا (${amount}).`, `/orders/${order.id}`);
+  // Paid while waiting for approval: approve automatically when nothing needs a human.
+  let auto = { approved: false, reason: null };
+  if (order.status === 'pending' && order.payment_status === 'paid') {
+    auto = require('./orders').autoApproveIfEligible(order.id);
+  }
+  if (auto.approved) {
+    notifyAllAdmins('✅ داواکاری پەسەندکرا (ئۆتۆماتیکی)', `${order.owner_name} پارەی "${order.title}"ی دا (${amount}) و هەموو کاڵاکان بەردەستن — بە ئۆتۆماتیکی پەسەندکرا.`, `/orders/${order.id}`);
+  } else if (auto.reason) {
+    notifyAllAdmins('⚠️ پارە دراوە — چاوەڕێی پەسەندکردنی تۆیە', `${order.owner_name} پارەی "${order.title}"ی دا (${amount}). ${auto.reason}`, `/orders/${order.id}`);
+  } else {
+    notifyAllAdmins('پارەدانێکی نوێ 💰', `${order.owner_name} پارەی "${order.title}"ی دا (${amount}).`, `/orders/${order.id}`);
+  }
   sendMail(order.owner_email, 'پارەدانەکەت وەرگیرا — دیاری بۆکس', `سڵاو ${order.owner_name}،\nپارەی داواکاری "${order.title}" بە بڕی ${amount} وەرگیرا.\nدیاریەکەت ئامادە دەکرێت و بەم زووانە دەگات.`).catch(() => {});
   if (ADMIN_EMAIL) sendMail(ADMIN_EMAIL, 'پارەدانێکی نوێ — دیاری بۆکس', `${order.owner_name} پارەی "${order.title}"ی دا (${amount}) بە ڕێگەی ${changed.provider}.`).catch(() => {});
 }

@@ -1735,6 +1735,11 @@ async function loadAdminData() {
       api('/admin/questions'), api('/admin/items'), api('/admin/templates'),
       api('/admin/game/settings'), api('/admin/game/questions'), api('/admin/game/sessions'),
     ]);
+    api('/admin/shop/settings').then(d => {
+      state.adminShopSettings = d.settings;
+      const box = document.getElementById('autoApproveBox');
+      if (box) box.outerHTML = renderAutoApproveBox();
+    }).catch(() => {});
     state.adminOrders = ordersData.orders;
     state.adminUsers = usersData.users;
     state.adminStats = statsData;
@@ -1767,7 +1772,7 @@ function adminTabBody() {
   const orders = (state.adminOrders || []).filter(o => matches(state.adminOrderSearch, o.title, o.owner_name, o.owner_email, o.owner_phone, o.recipient_name, o.id));
   switch (state.adminTab) {
     case 'requests': return renderAdminRequests(orders);
-    case 'pending': return renderAdminRequests(orders.filter(o => o.status === 'pending'));
+    case 'pending': return renderAutoApproveBox() + renderAdminRequests(sortPendingForReview(orders.filter(o => o.status === 'pending')));
     case 'approved': return renderAdminRequests(orders.filter(o => o.status === 'approved'));
     case 'rejected': return renderAdminRequests(orders.filter(o => o.status === 'rejected' || o.status === 'canceled'));
     case 'users': return renderAdminUsers();
@@ -1828,6 +1833,36 @@ async function exportOrdersCsv() {
   } catch (e) { toast(e.message, 'error'); }
 }
 
+/** Paid orders that are waiting for a human come first: they are the ones to act on. */
+function sortPendingForReview(list) {
+  const rank = o => (o.payment_status === 'paid' ? 0 : o.payment_status === 'cod' ? 1 : 2);
+  return list.slice().sort((a, b) => rank(a) - rank(b));
+}
+function renderAutoApproveBox() {
+  const st = state.adminShopSettings;
+  const on = !st || st.autoApprovePaid;
+  return `
+  <div class="auto-approve" id="autoApproveBox">
+    <div class="toggle-line" style="margin:0;" onclick="toggleAutoApprove()" role="switch" aria-checked="${on}">
+      <div class="switch${on ? ' on' : ''}"></div>
+      <span><b>🤖 پەسەندکردنی ئۆتۆماتیکی</b></span>
+    </div>
+    <div class="meta">${on
+      ? 'کاتێک کڕیار پارە دەدات و هەموو ئایتم و کاڵاکانی بەردەستن، داواکاریەکە خۆکار پەسەند دەکرێت. ئەگەر کڕیار داوایەکی تایبەتی نووسیبێت، بۆکسی پرسیار بێت، یان کاڵایەک نەمابێت، ئاگاداری تۆ دەکرێتەوە بۆ پەسەندکردن.'
+      : 'ناچالاکە — هەموو داواکاریەکان، تەنانەت پارەدراوەکانیش، چاوەڕێی پەسەندکردنی تۆ دەکەن.'}</div>
+  </div>`;
+}
+async function toggleAutoApprove() {
+  const st = state.adminShopSettings;
+  const next = !(!st || st.autoApprovePaid);
+  try {
+    state.adminShopSettings = (await api('/admin/shop/settings', { method: 'PUT', body: { autoApprovePaid: next } })).settings;
+    const box = document.getElementById('autoApproveBox');
+    if (box) box.outerHTML = renderAutoApproveBox();
+    toast(next ? 'پەسەندکردنی ئۆتۆماتیکی چالاک کرا' : 'پەسەندکردنی ئۆتۆماتیکی ناچالاک کرا', 'success');
+  } catch (e) { toast(e.message, 'error'); }
+}
+
 function renderAdminRequests(list) {
   if (!list || list.length === 0) return `<div class="empty">هیچ داواکاریەک لێرە نییە.</div>`;
   return list.map(o => {
@@ -1847,6 +1882,8 @@ function renderAdminRequests(list) {
             ${(o.items || []).length ? `<div class="meta">📦 ${o.items.map(i => `${escapeHtml(i.label)} (${money(i.price)})${i.store_name ? ` <b>🏪 ${escapeHtml(i.store_name)}</b>` : ''}`).join('، ')}</div>` : ''}
             ${o.discount_amount ? `<div class="meta">🎮 داشکاندن: <span class="num">${money(o.discount_amount)}</span>${o.sponsor_store_id ? ' (سپۆنسەر: فرۆشگا)' : ''}</div>` : ''}
             ${details ? `<div class="meta" style="white-space:pre-line;">📝 ${escapeHtml(details)}</div>` : ''}
+            ${o.status === 'pending' && o.review_reason ? `<div class="review-reason">⚠️ پێویستی بە پەسەندکردنی تۆیە: ${escapeHtml(o.review_reason)}</div>` : ''}
+            ${o.auto_approved ? `<div class="meta">🤖 دوای پارەدان بە ئۆتۆماتیکی پەسەندکرا</div>` : ''}
           </div>
         </div>
         <div class="order-actions">
@@ -1878,7 +1915,12 @@ async function toggleDelivered(id, delivered) {
 }
 
 async function setOrderStatus(id, status) {
-  if (status === 'rejected' && !confirm('دڵنیایت لە ڕەتکردنەوەی ئەم داواکاریە؟ کڕیار ئاگەدار دەکرێتەوە.')) return;
+  const o = (state.adminOrders || []).find(x => x.id === id);
+  if (status === 'rejected' && !confirm(o && o.payment_status === 'paid'
+    ? 'پارەی ئەم داواکاریە دراوە. ئەگەر ڕەتی بکەیتەوە دەبێت پارەکە بگەڕێنیتەوە بۆ کڕیار. بەردەوام دەبیت؟'
+    : 'دڵنیایت لە ڕەتکردنەوەی ئەم داواکاریە؟ کڕیار ئاگەدار دەکرێتەوە.')) return;
+  if (status === 'approved' && o && o.status === 'pending' && !['paid', 'cod'].includes(o.payment_status)
+    && !confirm('⚠️ کڕیار هێشتا پارەی نەداوە. هەر پەسەندی دەکەیت؟')) return;
   try {
     await api(`/orders/${encodeURIComponent(id)}/status`, { method: 'PATCH', body: { status } });
     toast({ approved: 'داواکاریەکە پەسەند کرا', rejected: 'داواکاریەکە ڕەتکرایەوە', pending: 'گەڕایەوە بۆ چاوەڕوان' }[status], 'success');

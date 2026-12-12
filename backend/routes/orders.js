@@ -39,6 +39,62 @@ function closeOrderPayments(order) {
   return false;
 }
 
+function notifyStoresOfOrder(order) {
+  const stores = db.prepare(
+    `SELECT DISTINCT s.owner_id, s.name FROM order_store_items i JOIN stores s ON s.id = i.store_id WHERE i.order_id = ?`
+  ).all(order.id);
+  stores.forEach(s => notify(s.owner_id, '🛍️ داواکاریەکی نوێ بۆ فرۆشگاکەت',
+    `داواکاری #${order.id.slice(0, 8)} کاڵای فرۆشگای "${s.name}"ی تێدایە. تکایە ئامادەی بکە بۆ تیمی دیاری بۆکس.`, '/store'));
+}
+
+/**
+ * Why a paid order still needs a human, or null when it can be approved automatically:
+ * only builder boxes whose every item / store product is still available and that carry no
+ * free-text request from the customer (which may name something we do not stock).
+ */
+function reviewReason(order) {
+  if (order.type !== 'custom') return 'بۆکسی پرسیارە — ناوەڕۆکەکەی دەبێت ئەدمین هەڵیبژێرێت.';
+  const note = (order.details || '').trim();
+  if (note) return `کڕیار داوای تایبەتی نووسیوە: "${note.length > 120 ? note.slice(0, 120) + '…' : note}"`;
+  const items = parseItems(order.items_json);
+  if (items.length === 0) return 'هیچ ئایتمێکی دیاریکراوی تێدا نییە.';
+  const productIds = items.filter(i => i.kind === 'product').map(i => i.id);
+  const visible = new Set(visibleProductsByIds(productIds).map(p => p.id));
+  const itemOk = db.prepare('SELECT 1 FROM box_items WHERE id = ? AND active = 1');
+  const missing = items.filter(i => (i.kind === 'product' ? !visible.has(i.id) : !itemOk.get(i.id)));
+  if (missing.length) return `ئەمانە ئێستا بەردەست نین: ${missing.map(i => i.label).join('، ')}`;
+  return null;
+}
+
+function autoApproveEnabled() {
+  const s = db.prepare('SELECT auto_approve_paid FROM shop_settings WHERE id = 1').get();
+  return !s || !!s.auto_approve_paid;
+}
+
+/**
+ * Called once an order is paid. Approves it when nothing needs a human; otherwise stores the
+ * reason so the admin sees why. Returns { approved, reason }.
+ */
+function autoApproveIfEligible(orderId) {
+  const order = getOrder(orderId);
+  if (!order || order.status !== 'pending' || order.payment_status !== 'paid') return { approved: false, reason: null };
+  const reason = autoApproveEnabled() ? reviewReason(order) : 'پەسەندکردنی ئۆتۆماتیکی ناچالاکە.';
+  if (reason) {
+    db.prepare('UPDATE orders SET review_reason = ? WHERE id = ?').run(reason, order.id);
+    return { approved: false, reason };
+  }
+  const r = db.prepare("UPDATE orders SET status = 'approved', auto_approved = 1, review_reason = NULL, updated_at = datetime('now') WHERE id = ? AND status = 'pending'").run(order.id);
+  if (r.changes === 0) return { approved: false, reason: null };
+  notifyStoresOfOrder(order);
+  const owner = db.prepare('SELECT * FROM users WHERE id = ?').get(order.user_id);
+  if (owner) {
+    notify(owner.id, 'داواکاریەکەت پەسەندکرا ✅', `داواکاریەکەت "${order.title}" پەسەندکرا و ئامادە دەکرێت.`, `/orders/${order.id}`);
+    sendMail(owner.email, 'داواکاریەکەت پەسەندکرا — دیاری بۆکس',
+      `سڵاو ${owner.name}،\nپارەکەت وەرگیرا و داواکاریەکەت "${order.title}" پەسەندکرا. دیاریەکەت ئامادە دەکرێت.\nسوپاس بۆ متمانەت بە دیاری بۆکس.`).catch(() => {});
+  }
+  return { approved: true, reason: null };
+}
+
 const STATUS_LABEL = { pending: 'چاوەڕوانە', approved: 'پەسەندکرا', rejected: 'ڕەتکرایەوە', canceled: 'هەڵوەشێنرایەوە' };
 const AI_IMAGE_RE = /^\/uploads\/ai-[0-9a-f-]{36}\.jpg$/;
 
@@ -253,7 +309,7 @@ router.patch('/:id/status', requireAuth, requireAdmin, (req, res) => {
 
   let refundDue = false;
   db.tx(() => {
-    db.prepare("UPDATE orders SET status = ?, updated_at = datetime('now') WHERE id = ?").run(status, order.id);
+    db.prepare("UPDATE orders SET status = ?, review_reason = NULL, updated_at = datetime('now') WHERE id = ?").run(status, order.id);
     // A rejected order gives the customer's game discount code back, and any payment is closed/refunded.
     if (status === 'rejected') { releaseDiscount(order); refundDue = closeOrderPayments(order); }
     if (order.status === 'rejected' && order.discount_code) {
@@ -261,13 +317,7 @@ router.patch('/:id/status', requireAuth, requireAdmin, (req, res) => {
     }
   });
 
-  if (status === 'approved') {
-    const stores = db.prepare(
-      `SELECT DISTINCT s.owner_id, s.name FROM order_store_items i JOIN stores s ON s.id = i.store_id WHERE i.order_id = ?`
-    ).all(order.id);
-    stores.forEach(s => notify(s.owner_id, '🛍️ داواکاریەکی نوێ بۆ فرۆشگاکەت',
-      `داواکاری #${order.id.slice(0, 8)} کاڵای فرۆشگای "${s.name}"ی تێدایە. تکایە ئامادەی بکە بۆ تیمی دیاری بۆکس.`, '/store'));
-  }
+  if (status === 'approved') notifyStoresOfOrder(order);
 
   const owner = db.prepare('SELECT * FROM users WHERE id = ?').get(order.user_id);
   if (owner) {
@@ -381,3 +431,4 @@ router.post('/:id/messages', requireAuth, rateLimit({ name: 'chat', windowMs: 60
 });
 
 module.exports = router;
+module.exports.autoApproveIfEligible = autoApproveIfEligible;
