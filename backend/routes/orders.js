@@ -11,6 +11,7 @@ const { sendMail } = require('../utils/mailer');
 const { notify, notifyAllAdmins } = require('../utils/notify');
 const { str, int, bool, jsonArray } = require('../utils/validate');
 const { QUIZ_SIZES, quizPrice, applyDiscount } = require('../services/pricing');
+const { visibleProductsByIds, storeSummary } = require('../services/marketplace');
 
 const router = express.Router();
 const upload = imageUpload({ maxMb: 5 });
@@ -72,6 +73,7 @@ router.post(
     let title;
     let basePrice;
     let itemsSnapshot = null;
+    let storeProducts = [];
     const details = str(body.details, 2000);
 
     if (type === 'custom') {
@@ -79,12 +81,18 @@ router.post(
       const items = ids.length
         ? db.prepare(`SELECT id, label, price FROM box_items WHERE active = 1 AND id IN (${ids.map(() => '?').join(',')})`).all(...ids)
         : [];
-      if (items.length === 0 && !details) {
+      // Products picked from marketplace stores — only approved & visible ones count.
+      storeProducts = visibleProductsByIds(jsonArray(body.productIds));
+      if (items.length === 0 && storeProducts.length === 0 && !details) {
         return res.status(400).json({ error: 'empty_box', message: 'تکایە لانیکەم یەک ئایتم هەڵبژێرە یان تێبینی بنووسە.' });
       }
-      basePrice = items.reduce((s, i) => s + i.price, 0);
-      title = items.map(i => i.label).join('، ') || 'بۆکسی تایبەت';
-      itemsSnapshot = JSON.stringify(items);
+      const snapshot = [
+        ...items.map(i => ({ id: i.id, label: i.label, price: i.price, kind: 'item' })),
+        ...storeProducts.map(p => ({ id: p.id, label: p.name, price: p.price, kind: 'product', store_id: p.store_id, store_name: p.store_name })),
+      ];
+      basePrice = snapshot.reduce((s, i) => s + i.price, 0);
+      title = snapshot.map(i => i.label).join('، ').slice(0, 200) || 'بۆکسی تایبەت';
+      itemsSnapshot = JSON.stringify(snapshot);
     } else {
       const sizeIdx = int(body.quizSize, 0, QUIZ_SIZES.length - 1, 1);
       const budget = body.budgetOptionId
@@ -109,30 +117,61 @@ router.post(
       return res.status(400).json({ error: 'missing_recipient', message: 'تکایە ناوی وەرگر بنووسە.' });
     }
 
-    const id = uuid();
-    const created = db.tx(() => {
-      let finalPrice = basePrice;
-      let appliedCode = null;
-      if (body.discountCode) {
-        const code = db.prepare('SELECT * FROM game_discount_codes WHERE code = ? AND user_id = ? AND used = 0')
-          .get(String(body.discountCode), req.user.id);
-        if (code) {
-          finalPrice = applyDiscount(basePrice, code.percent);
-          db.prepare('UPDATE game_discount_codes SET used = 1 WHERE id = ?').run(code.id);
-          appliedCode = code.code;
+    // Game discount codes: a store-sponsored code only discounts that store's products.
+    let discount = null; // { code, percent, sponsorStoreId, amount }
+    if (body.discountCode) {
+      const code = db.prepare('SELECT * FROM game_discount_codes WHERE code = ? AND user_id = ? AND used = 0')
+        .get(String(body.discountCode), req.user.id);
+      if (code) {
+        const sponsor = code.store_id ? storeSummary(code.store_id) : null;
+        if (sponsor && sponsor.status === 'approved') {
+          const sponsored = storeProducts.filter(p => p.store_id === sponsor.id);
+          if (sponsored.length === 0) {
+            if (req.file) fs.promises.unlink(req.file.path).catch(() => {});
+            return res.status(400).json({
+              error: 'discount_store_mismatch',
+              message: `ئەم کۆدە تەنها بۆ کاڵاکانی فرۆشگای "${sponsor.name}"ـە. کاڵایەک لەو فرۆشگایە بخەرە ناو بۆکسەکەتەوە.`,
+            });
+          }
+          const sub = sponsored.reduce((s, p) => s + p.price, 0);
+          discount = { code, percent: code.percent, sponsorStoreId: sponsor.id, amount: sub - applyDiscount(sub, code.percent) };
+        } else {
+          // Diari Box's own code (or the sponsor store is no longer active): the whole order is discounted.
+          discount = { code, percent: code.percent, sponsorStoreId: null, amount: basePrice - applyDiscount(basePrice, code.percent) };
         }
       }
-      db.prepare(
-        `INSERT INTO orders (id, user_id, type, title, details, image_path, price, original_price, discount_code,
-           items_json, for_other, recipient_name, recipient_phone, recipient_address)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      ).run(
-        id, req.user.id, type, title, details, imagePath, finalPrice, appliedCode ? basePrice : null, appliedCode,
-        itemsSnapshot, forOther ? 1 : 0, recipientName,
-        forOther ? str(body.recipientPhone, 30) : null, forOther ? str(body.recipientAddress, 300) : null
-      );
-      return getOrder(id);
-    });
+    }
+
+    const id = uuid();
+    let created;
+    try {
+      created = db.tx(() => {
+        let finalPrice = basePrice;
+        if (discount) {
+          const r = db.prepare('UPDATE game_discount_codes SET used = 1 WHERE id = ? AND used = 0').run(discount.code.id);
+          if (r.changes === 0) discount = null; // used meanwhile by another request
+          else finalPrice = Math.max(0, basePrice - discount.amount);
+        }
+        db.prepare(
+          `INSERT INTO orders (id, user_id, type, title, details, image_path, price, original_price, discount_code,
+             discount_amount, sponsor_store_id, items_json, for_other, recipient_name, recipient_phone, recipient_address)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ).run(
+          id, req.user.id, type, title, details, imagePath, finalPrice, discount ? basePrice : null,
+          discount ? discount.code.code : null, discount ? discount.amount : null, discount ? discount.sponsorStoreId : null,
+          itemsSnapshot, forOther ? 1 : 0, recipientName,
+          forOther ? str(body.recipientPhone, 30) : null, forOther ? str(body.recipientAddress, 300) : null
+        );
+        const ins = db.prepare('INSERT INTO order_store_items (id, order_id, store_id, product_id, name, price, sponsored) VALUES (?,?,?,?,?,?,?)');
+        for (const p of storeProducts) {
+          ins.run(uuid(), id, p.store_id, p.id, p.name, p.price, discount && discount.sponsorStoreId === p.store_id ? 1 : 0);
+        }
+        return getOrder(id);
+      });
+    } catch (e) {
+      if (req.file) fs.promises.unlink(req.file.path).catch(() => {});
+      throw e;
+    }
 
     if (ADMIN_EMAIL) {
       sendMail(
@@ -197,6 +236,14 @@ router.patch('/:id/status', requireAuth, requireAdmin, (req, res) => {
       db.prepare('UPDATE game_discount_codes SET used = 1 WHERE code = ? AND user_id = ?').run(order.discount_code, order.user_id);
     }
   });
+
+  if (status === 'approved') {
+    const stores = db.prepare(
+      `SELECT DISTINCT s.owner_id, s.name FROM order_store_items i JOIN stores s ON s.id = i.store_id WHERE i.order_id = ?`
+    ).all(order.id);
+    stores.forEach(s => notify(s.owner_id, '🛍️ داواکاریەکی نوێ بۆ فرۆشگاکەت',
+      `داواکاری #${order.id.slice(0, 8)} کاڵای فرۆشگای "${s.name}"ی تێدایە. تکایە ئامادەی بکە بۆ تیمی دیاری بۆکس.`, '/store'));
+  }
 
   const owner = db.prepare('SELECT * FROM users WHERE id = ?').get(order.user_id);
   if (owner) {

@@ -156,6 +156,7 @@ router.delete('/users/:id', (req, res) => {
     db.prepare('DELETE FROM game_answers WHERE user_id = ?').run(user.id);
     db.prepare('DELETE FROM game_participants WHERE user_id = ?').run(user.id);
     db.prepare('DELETE FROM game_discount_codes WHERE user_id = ?').run(user.id);
+    require('./stores').deleteStoreOfUser(user.id);
     db.prepare('UPDATE game_sessions SET winner_user_id = NULL WHERE winner_user_id = ?').run(user.id);
     db.prepare('DELETE FROM messages WHERE order_id IN (SELECT id FROM orders WHERE user_id = ?)').run(user.id);
     db.prepare('DELETE FROM orders WHERE user_id = ?').run(user.id);

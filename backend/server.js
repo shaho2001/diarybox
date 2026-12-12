@@ -61,6 +61,7 @@ app.use('/api/wishlist', require('./routes/wishlist'));
 app.use('/api/posts', require('./routes/posts'));
 app.use('/api/game', require('./routes/game'));
 app.use('/api/payments', require('./routes/payments').router);
+app.use('/api/stores', require('./routes/stores').router);
 
 app.use('/api', (req, res) => res.status(404).json({ error: 'not_found', message: 'ئەم ڕێڕەوە بوونی نییە.' }));
 

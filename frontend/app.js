@@ -176,6 +176,7 @@ const NAV_ICONS = {
   profile: '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6.5 8-6.5s8 2.5 8 6.5"/>',
   quiz: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/>',
   build: '<path d="M21 8 12 3 3 8l9 5 9-5Z"/><path d="M3 8v8l9 5 9-5V8M12 13v8"/>',
+  store: '<path d="M4 9.5 5.5 4h13L20 9.5"/><path d="M4 9.5a2.7 2.7 0 0 0 5.3 0 2.7 2.7 0 0 0 5.4 0 2.7 2.7 0 0 0 5.3 0"/><path d="M5 11.5V20h14v-8.5M10 20v-5h4v5"/>',
   admin: '<path d="M12 2.5 19.5 6v6c0 4.8-3.3 8.3-7.5 9.5C7.8 20.3 4.5 16.8 4.5 12V6L12 2.5Z"/><path d="m9 12 2 2 4-4"/>',
 };
 function navIcon(name) {
@@ -201,7 +202,11 @@ function setView(v) {
   if (v === 'notifications') { loadMyOrders(); loadNotifications(); }
   if (v === 'feed') loadFeed();
   if (v === 'admin') loadAdminData();
-  if (v === 'home') { loadGameState(); loadWishlist(); }
+  if (v === 'home') { loadGameState(); loadWishlist(); loadStores(); }
+  if (v === 'stores') { loadStores(); loadMyCodes(); }
+  if (v === 'store') { loadStorePage(); loadMyCodes(); }
+  if (v === 'myStore') loadMyStore();
+  if (v === 'builder') refreshCart();
   if (v === 'profile') { loadWishlist(); loadMyCodes(); }
   if (v === 'game') { loadGameState(); loadGameHistory(); startGamePolling(); } else { stopGamePolling(); }
 }
@@ -233,6 +238,9 @@ function render() {
     case 'feed': html = renderFeed(); break;
     case 'game': html = renderGame(); break;
     case 'admin': html = renderAdmin(); break;
+    case 'stores': html = renderStores(); break;
+    case 'store': html = renderStorePage(); break;
+    case 'myStore': html = renderMyStore(); break;
     default: html = renderHome();
   }
   const key = `${state.view}`;
@@ -269,7 +277,7 @@ function renderHeader() {
     </button>`;
 }
 
-const DOCK_VIEWS = ['home', 'feed', 'game'];
+const DOCK_VIEWS = ['home', 'stores', 'store', 'game'];
 const CREATE_VIEWS = ['quiz', 'quizResult', 'builder'];
 function renderNav() {
   const bar = document.getElementById('bottomNav');
@@ -284,7 +292,7 @@ function renderNav() {
     </button>`;
   bar.innerHTML = [
     item('home', 'home', 'سەرەکی', "setView('home')", state.view === 'home'),
-    item('feed', 'feed', 'کۆمەڵگا', "setView('feed')", state.view === 'feed'),
+    item('stores', 'store', 'فرۆشگاکان', "setView('stores')", state.view === 'stores' || state.view === 'store'),
     `<button type="button" class="bn-fab ${CREATE_VIEWS.includes(state.view) ? 'active' : ''}" aria-label="دیاری نوێ" onclick="openCreateSheet()">${navIcon('gift')}</button>`,
     item('game', 'game', 'یاری', "setView('game')", state.view === 'game', gameLive ? '<div class="bell-dot"></div>' : ''),
     item('more', 'more', 'زیاتر', 'openMoreSheet()', moreActive),
@@ -318,6 +326,10 @@ function openCreateSheet() {
         <span class="ti" style="background:var(--grad-primary)">🧩</span>
         <span><b>بۆکسی خۆم دروست دەکەم</b><small>خۆت ئایتمەکان هەڵبژێرە و بۆ هەر کەسێک بینێرە.</small></span>
       </button>
+      <button type="button" class="create-card" onclick="sheetGo(() => setView('stores'))">
+        <span class="ti" style="background:linear-gradient(135deg,#1FB5A8,#138A86)">🏪</span>
+        <span><b>کڕین لە فرۆشگاکانەوە</b><small>کاڵا لە چەند فرۆشگایەک هەڵبژێرە؛ ئێمە کۆیان دەکەینەوە و دەیانکەین بە بۆکسی دیاری.</small></span>
+      </button>
       ${wl.length ? `<button type="button" class="create-card" onclick="sheetGo(() => setView('profile'))">
         <span class="ti" style="background:var(--grad-rose)">❤️</span>
         <span><b>لە دڵخوازەکانمەوە</b><small>${wl.length} بۆکسی پاشەکەوتکراوت هەیە.</small></span>
@@ -336,8 +348,8 @@ function openMoreSheet() {
     <div class="sheet-grid">
       ${tile('t-indigo', '📦', 'داواکاری و ئاگەداری', "setView('notifications')", n ? `<span class="tile-badge num">${n > 99 ? '99+' : n}</span>` : '')}
       ${tile('t-teal', '👤', 'پڕۆفایل', "setView('profile')")}
-      ${tile('t-gold', '🎯', 'دۆزینەوەی دیاری', 'sheetGo(startQuiz)')}
-      ${tile('t-rose', '🧩', 'دروستکردنی بۆکس', "setView('builder')")}
+      ${tile('t-gold', '🏪', 'فرۆشگاکەم', "setView('myStore')")}
+      ${tile('t-rose', '💬', 'کۆمەڵگا', "setView('feed')")}
       ${state.user.role === 'admin' ? tile('t-green', '🛡️', 'بەڕێوەبردن', "setView('admin')") : ''}
       ${tile('t-slate', dark ? '☀️' : '🌙', dark ? 'ڕووکاری ڕوون' : 'ڕووکاری تاریک', 'sheetGo(toggleTheme)')}
       ${canInstall ? tile('t-indigo', '📲', 'دامەزراندنی ئەپ', 'sheetGo(installApp)') : ''}
@@ -528,7 +540,7 @@ function renderHome() {
     <button type="button" class="quick" onclick="startQuiz()"><span class="ti" style="background:var(--accent-tint)">🎯</span>دۆزینەوە</button>
     <button type="button" class="quick" onclick="setView('builder')"><span class="ti" style="background:var(--primary-tint)">🧩</span>دروستکردن</button>
     <button type="button" class="quick" onclick="setView('game')"><span class="ti" style="background:var(--rose-tint)">🎮</span>یاری</button>
-    <button type="button" class="quick" onclick="setView('notifications')"><span class="ti" style="background:var(--ok-tint)">📦</span>داواکاریەکان</button>
+    <button type="button" class="quick" onclick="setView('stores')"><span class="ti" style="background:var(--ok-tint)">🏪</span>فرۆشگاکان</button>
   </div>
 
   <div class="section-heading reveal"><h2>چۆن کاردەکات؟</h2><p>سێ هەنگاوی سادە بۆ گەیاندنی دیاریەکی تەواو</p></div>
@@ -537,6 +549,8 @@ function renderHome() {
     <div class="step-card"><div class="step-num">٢</div><h4>پەسەندکردن و پارەدان</h4><p>تیمەکەمان داواکاریەکەت پەسەند دەکات، پاشان بە ئاسانی پارە دەدەیت</p></div>
     <div class="step-card"><div class="step-num">٣</div><h4>گەیاندن</h4><p>دیاریەکەت ئامادە دەکرێت و دەگاتە دەست خۆت یان خۆشەویستەکەت</p></div>
   </div>
+
+  ${renderHomeStores()}
 
   <div class="section-heading reveal"><h2>بۆکسە بەناوبانگەکان</h2><p>یەکێکیان هەڵبژێرە بۆ دەستپێکردنی خێرا، یان 🤍 دابگرە بۆ پاشەکەوتکردن</p></div>
   <div class="scroll-row reveal">
@@ -578,6 +592,7 @@ function renderFooter() {
         <h5>دیاری</h5>
         ${link('🎯', 'دۆزینەوەی دیاری', 'startQuiz()')}
         ${link('🧩', 'دروستکردنی بۆکس', "setView('builder')")}
+        ${link('🏪', 'فرۆشگاکان', "setView('stores')")}
         ${link('❤️', 'دڵخوازەکانم', "setView('profile')")}
       </div>
       <div class="footer-col">
@@ -585,6 +600,7 @@ function renderFooter() {
         ${link('📦', 'داواکاریەکانم', "setView('notifications')")}
         ${link('💬', 'کۆمەڵگا', "setView('feed')")}
         ${link('🎮', 'یاریی ڕۆژانە', "setView('game')")}
+        ${link('🛍️', 'فرۆشگا بکەرەوە', "setView('myStore')")}
       </div>
     </div>
     <div class="footer-bottom">
@@ -748,7 +764,7 @@ function chooseQuizResult(idx) {
 
 /* ============ BUILDER ============ */
 function toggleBuilderItem(id) { state.builderSel[id] = !state.builderSel[id]; render(); }
-function builderTotal() { return builderItems().filter(i => state.builderSel[i.id]).reduce((s, i) => s + i.price, 0); }
+function builderTotal() { return builderItems().filter(i => state.builderSel[i.id]).reduce((s, i) => s + i.price, 0) + cartTotal(); }
 function onBuilderImage(input) {
   const f = input.files[0] || null;
   if (f && !validImageFile(f)) { input.value = ''; state.builderImageFile = null; return; }
@@ -775,6 +791,7 @@ function renderBuilder() {
           <span class="p num">${money(i.price)}</span>
         </div>`).join('')}
     </div>
+    ${renderBuilderStoreSection()}
     <label class="field" for="builderNotes">هەر شتێکی تر یان تێبینی تایبەت</label>
     <textarea id="builderNotes" maxlength="2000" oninput="state.builderNotes=this.value">${escapeHtml(state.builderNotes)}</textarea>
 
@@ -846,12 +863,15 @@ async function generateBuilderImage() {
 
 function submitBuilder() {
   const chosen = builderItems().filter(i => state.builderSel[i.id]);
-  if (chosen.length === 0 && !state.builderNotes.trim()) { toast('تکایە لانیکەم یەک ئایتم هەڵبژێرە یان تێبینی بنووسە'); return; }
+  const products = cartList();
+  if (chosen.length === 0 && products.length === 0 && !state.builderNotes.trim()) { toast('تکایە لانیکەم یەک ئایتم هەڵبژێرە یان تێبینی بنووسە'); return; }
   openRecipientModal({
     type: 'custom',
-    title: chosen.map(c => c.label).join('، ') || 'بۆکسی تایبەت',
+    title: [...chosen.map(c => c.label), ...products.map(p => p.name)].join('، ') || 'بۆکسی تایبەت',
     price: builderTotal(),
     itemIds: chosen.map(c => c.id),
+    productIds: products.map(p => p.id),
+    products,
     details: state.builderNotes,
     imageFile: state.builderImageFile,
     aiImagePath: state.builderImageFile ? null : state.builderAiImage,
@@ -861,16 +881,22 @@ function submitBuilder() {
 /* ============ RECIPIENT MODAL ============ */
 let pendingOrder = null;
 let myUnusedDiscount = null;
+let storeOnlyCode = null;
 async function openRecipientModal(order) {
   pendingOrder = order;
   state.sendToOther = false;
   state.recipient = { name: '', phone: '', address: '' };
   state.useDiscount = false;
   myUnusedDiscount = null;
+  storeOnlyCode = null;
   if (state.user) {
     try {
       const data = await api('/game/my-codes');
-      myUnusedDiscount = (data.codes || []).find(c => !c.used) || null;
+      const codes = (data.codes || []).filter(c => !c.used);
+      const boxStores = new Set((order.products || []).map(p => p.store_id));
+      // a store-sponsored code only works when the box has that store's products
+      myUnusedDiscount = codes.find(c => c.store && boxStores.has(c.store.id)) || codes.find(c => !c.store) || null;
+      storeOnlyCode = myUnusedDiscount ? null : (codes.find(c => c.store) || null);
     } catch (e) { /* silent */ }
   }
   document.getElementById('modalRoot').innerHTML = `
@@ -883,7 +909,8 @@ async function openRecipientModal(order) {
         ${!state.user.phone ? `<div class="meta" style="color:var(--seal);">⚠️ ژمارەی مۆبایلت لە پڕۆفایل دانەناوە — تیمەکەمان پێویستی پێیەتی بۆ پەیوەندی.</div>` : ''}
       </div>
       ${myUnusedDiscount ? `
-        <div class="toggle-line" onclick="toggleDiscountUse()"><div class="switch" id="discountSwitch"></div><span>🎉 داشکاندنی ${Number(myUnusedDiscount.percent)}٪ی یاریی ڕۆژانەم هەیە — بەکاری بهێنم؟</span></div>` : ''}
+        <div class="toggle-line" onclick="toggleDiscountUse()"><div class="switch" id="discountSwitch"></div><span>🎉 داشکاندنی ${Number(myUnusedDiscount.percent)}٪ی یاریی ڕۆژانەم هەیە${myUnusedDiscount.store ? ` (لەسەر کاڵاکانی ${escapeHtml(myUnusedDiscount.store.name)})` : ''} — بەکاری بهێنم؟</span></div>` : ''}
+      ${storeOnlyCode ? `<div class="meta" style="margin-top:12px;">🎁 کۆدی داشکاندنی ${Number(storeOnlyCode.percent)}٪ت هەیە، بەڵام تەنها لەسەر کاڵاکانی فرۆشگای <a href="javascript:void 0" onclick="closeModal(); openStore('${escapeHtml(storeOnlyCode.store.id)}')">${escapeHtml(storeOnlyCode.store.name)}</a> کاردەکات.</div>` : ''}
       <div class="toggle-line" onclick="toggleSendOther()"><div class="switch" id="sendOtherSwitch"></div><span>دەمەوێت ڕاستەوخۆ بۆ کەسێکی دیاری بنێرم</span></div>
       <div id="recipientFields"></div>
       <div class="row-between">
@@ -898,7 +925,10 @@ function toggleDiscountUse() {
   state.useDiscount = !state.useDiscount;
   document.getElementById('discountSwitch').classList.toggle('on', state.useDiscount);
   const priceEl = document.getElementById('orderPriceDisplay');
-  const shown = state.useDiscount ? Math.round(pendingOrder.price * (1 - myUnusedDiscount.percent / 100) / 500) * 500 : pendingOrder.price;
+  const c = myUnusedDiscount;
+  const base = c.store ? (pendingOrder.products || []).filter(p => p.store_id === c.store.id).reduce((s, p) => s + p.price, 0) : pendingOrder.price;
+  const off = base - Math.max(0, Math.round(base * (1 - c.percent / 100) / 500) * 500);
+  const shown = state.useDiscount ? Math.max(0, pendingOrder.price - off) : pendingOrder.price;
   priceEl.innerHTML = state.useDiscount
     ? `<s style="opacity:.55">${money(pendingOrder.price)}</s> ${money(shown)}`
     : money(shown);
@@ -935,6 +965,7 @@ async function confirmOrder() {
   form.append('title', pendingOrder.title);
   form.append('details', pendingOrder.details || '');
   if (pendingOrder.itemIds) form.append('itemIds', JSON.stringify(pendingOrder.itemIds));
+  if (pendingOrder.productIds && pendingOrder.productIds.length) form.append('productIds', JSON.stringify(pendingOrder.productIds));
   if (pendingOrder.quizSize !== undefined) form.append('quizSize', String(pendingOrder.quizSize));
   if (pendingOrder.budgetOptionId) form.append('budgetOptionId', pendingOrder.budgetOptionId);
   form.append('forOther', state.sendToOther ? 'true' : 'false');
@@ -946,11 +977,13 @@ async function confirmOrder() {
   }
   if (pendingOrder.imageFile) form.append('image', pendingOrder.imageFile);
   else if (pendingOrder.aiImagePath) form.append('aiImagePath', pendingOrder.aiImagePath);
+  const pendingOrderWasCustom = pendingOrder.type === 'custom';
   try {
     await api('/orders', { method: 'POST', body: form, isForm: true });
     closeModal();
     // reset the builder so the next box starts clean
     state.builderSel = {}; state.builderNotes = ''; state.builderImageFile = null;
+    if (pendingOrderWasCustom) clearCart();
     state.builderAiImage = null; state.builderAiSuggestion = null;
     toast('داواکاریەکەت نێردرا! دەتوانیت لە بەشی ئاگەداری چاودێری بکەیت', 'success');
     setView('notifications');
@@ -993,7 +1026,10 @@ function renderProfile() {
         ${codes.length === 0 ? `<div class="meta">هێشتا کۆدی داشکاندنت نییە. لە <a href="javascript:void 0" onclick="setView('game')">یاریی ڕۆژانە</a> بیبەرەوە!</div>` : codes.map(c => `
           <div class="code-row ${c.used ? 'used' : ''}">
             <span class="num">${escapeHtml(c.code)}</span>
-            <span class="badge ${c.used ? 'rejected' : 'approved'}">${c.used ? 'بەکارهاتووە' : `${Number(c.percent)}٪ ئامادەیە`}</span>
+            <span style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+              ${c.store && !c.used ? `<button class="btn ghost small" onclick="openStore('${escapeHtml(c.store.id)}')">🏪 ${escapeHtml(c.store.name)}</button>` : ''}
+              <span class="badge ${c.used ? 'rejected' : 'approved'}">${c.used ? 'بەکارهاتووە' : `${Number(c.percent)}٪ ئامادەیە`}</span>
+            </span>
           </div>`).join('')}
       </div>
 
@@ -1023,7 +1059,7 @@ async function loadMyCodes() {
   try {
     const data = await api('/game/my-codes');
     state.myCodes = data.codes;
-    if (state.view === 'profile') render();
+    if (['profile', 'stores', 'store'].includes(state.view)) render();
   } catch (e) { /* silent */ }
 }
 
@@ -1122,6 +1158,9 @@ async function openNotification(notifId) {
   const orderMatch = link.match(/^\/orders\/([\w-]+)/);
   if (orderMatch) openChat(orderMatch[1]);
   else if (link.startsWith('/game')) { setView('game'); }
+  else if (link.startsWith('/admin/stores')) { state.adminTab = 'stores'; setView('admin'); }
+  else if (link.startsWith('/stores/')) { openStore(link.split('/')[2]); }
+  else if (link.startsWith('/store')) { setView('myStore'); }
   else if (link.startsWith('/posts')) { state.feedTab = 'all'; setView('feed'); }
   await loadNotifications();
   refreshUnreadCount();
@@ -1619,7 +1658,9 @@ function renderGame() {
         <div class="card" style="margin-top:16px; background:var(--gold-soft);">
           <div style="font-weight:800;">🎉 پیرۆزە! داشکاندنی ${Number(g.my_discount_code.percent)}٪ بۆت چالاککرا</div>
           <div class="meta" style="margin-top:6px;">کۆدەکەت: <span class="num">${escapeHtml(g.my_discount_code.code)}</span></div>
+          ${g.my_discount_code.store ? `<div class="meta" style="margin-top:6px;">🏪 سپۆنسەر: <b>${escapeHtml(g.my_discount_code.store.name)}</b> — داشکاندنەکە لەسەر کاڵاکانی ئەم فرۆشگایەیە.</div>` : ''}
           <div class="meta">${g.my_discount_code.used ? '✅ بەکارهێنراوە' : 'کاتێک داواکاریەک دەنێریت، خۆکار پێشنیارت دەکرێت'}</div>
+          ${g.my_discount_code.store && !g.my_discount_code.used ? `<button class="btn gold small" style="margin-top:10px;" onclick="openStore('${escapeHtml(g.my_discount_code.store.id)}')">🛍️ بچۆ بۆ فرۆشگاکە</button>` : ''}
         </div>` : ''}
     </div>` : `<div class="empty" style="max-width:420px; margin:0 auto;">هیچ کەسێک نەیتوانی هەموو پرسیارەکان ڕاست وەڵام بداتەوە. یاریی داهاتوو بەخت هەڵبژێرە!</div>`}
     ${g.next_scheduled_at ? `<div class="card" style="max-width:420px; margin:18px auto 0; text-align:center;"><div class="meta">یاریی داهاتوو دەستپێدەکات لە</div><div class="stat-num num" data-countdown="${escapeHtml(g.next_scheduled_at)}">${gameCountdownText(g.next_scheduled_at)}</div></div>` : ''}
@@ -1631,6 +1672,7 @@ function renderGame() {
 
 /* ============ ADMIN ============ */
 async function loadAdminData() {
+  loadAdminStores();
   try {
     const [ordersData, usersData, statsData, questionsData, itemsData, templatesData, gameSettingsData, gameQuestionsData, gameSessionsData] = await Promise.all([
       api('/orders'), api('/users'), api('/admin/stats'),
@@ -1678,6 +1720,7 @@ function adminTabBody() {
     case 'boxes': return renderAdminBoxes();
     case 'game': return renderAdminGame();
     case 'stats': return renderAdminStats();
+    case 'stores': return renderAdminStores();
     default: return '';
   }
 }
@@ -1695,6 +1738,7 @@ function renderAdmin() {
     { k: 'items', label: 'ئایتمەکان' },
     { k: 'boxes', label: 'بۆکسی بۆنە' },
     { k: 'game', label: '🎮 یاریی ڕۆژانە' },
+    { k: 'stores', label: `🏪 فرۆشگاکان<span id="adminStoreCount">${adminStorePendingCount() ? ` (${adminStorePendingCount()})` : ''}</span>` },
   ];
   const isOrderTab = ['requests', 'pending', 'approved', 'rejected'].includes(state.adminTab);
   return `
@@ -1744,7 +1788,8 @@ function renderAdminRequests(list) {
             ${!o.for_other && o.owner_address ? `<div class="meta">📍 ${escapeHtml(o.owner_address)}</div>` : ''}
             ${o.for_other ? `<div class="meta">🎁 بۆ: ${escapeHtml(o.recipient_name || '')} · ${escapeHtml(o.recipient_phone || '')} · ${escapeHtml(o.recipient_address || '')}</div>` : ''}
             <div class="meta">${o.original_price ? `<s class="num">${money(o.original_price)}</s> ` : ''}<span class="num" style="font-weight:700; color:var(--green);">${money(o.price)}</span>${o.discount_code ? ` · 🎟️ ${escapeHtml(o.discount_code)}` : ''} · ${fmtDateTime(o.created_at)} · ${o.type === 'quiz' ? 'پرسیار' : 'بۆکسی تایبەت'}</div>
-            ${(o.items || []).length ? `<div class="meta">📦 ${o.items.map(i => `${escapeHtml(i.label)} (${money(i.price)})`).join('، ')}</div>` : ''}
+            ${(o.items || []).length ? `<div class="meta">📦 ${o.items.map(i => `${escapeHtml(i.label)} (${money(i.price)})${i.store_name ? ` <b>🏪 ${escapeHtml(i.store_name)}</b>` : ''}`).join('، ')}</div>` : ''}
+            ${o.discount_amount ? `<div class="meta">🎮 داشکاندن: <span class="num">${money(o.discount_amount)}</span>${o.sponsor_store_id ? ' (سپۆنسەر: فرۆشگا)' : ''}</div>` : ''}
             ${details ? `<div class="meta" style="white-space:pre-line;">📝 ${escapeHtml(details)}</div>` : ''}
           </div>
         </div>

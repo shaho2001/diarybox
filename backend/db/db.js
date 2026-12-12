@@ -36,6 +36,10 @@ addColumn('game_answers', 'answer_ms INTEGER');
 addColumn('orders', "payment_status TEXT NOT NULL DEFAULT 'unpaid'");
 addColumn('orders', 'payment_method TEXT');
 addColumn('orders', 'paid_at TEXT');
+// marketplace: a game discount code can be sponsored by one store (only that store's products are discounted)
+addColumn('game_discount_codes', 'store_id TEXT');
+addColumn('orders', 'sponsor_store_id TEXT');
+addColumn('orders', 'discount_amount INTEGER');
 
 // Daily game sessions get a local calendar key so "one game per day" works across time zones.
 if (!hasColumn('game_sessions', 'day_key')) {

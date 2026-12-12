@@ -240,3 +240,57 @@ CREATE TABLE IF NOT EXISTS payments (
 
 CREATE INDEX IF NOT EXISTS idx_payments_order ON payments(order_id);
 CREATE INDEX IF NOT EXISTS idx_payments_external ON payments(external_id);
+
+-- ===================== Phase 9: marketplace (online stores) =====================
+-- Any user may open one store. Stores AND products are hidden until an admin approves them.
+
+CREATE TABLE IF NOT EXISTS stores (
+  id TEXT PRIMARY KEY,
+  owner_id TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  description TEXT,
+  phone TEXT,
+  city TEXT,
+  address TEXT,
+  logo_path TEXT,
+  status TEXT NOT NULL DEFAULT 'pending',   -- pending | approved | rejected | suspended
+  review_note TEXT,                         -- admin's reason when rejected / suspended
+  sponsor_agreed_at TEXT NOT NULL,          -- owner accepted sponsoring daily-game discounts
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT,
+  approved_at TEXT,
+  FOREIGN KEY (owner_id) REFERENCES users(id)
+);
+
+CREATE TABLE IF NOT EXISTS store_products (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  description TEXT,
+  price INTEGER NOT NULL,                   -- IQD
+  image_path TEXT,
+  status TEXT NOT NULL DEFAULT 'pending',   -- pending | approved | rejected
+  review_note TEXT,
+  active INTEGER NOT NULL DEFAULT 1,        -- owner can hide a product (e.g. out of stock)
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT,
+  FOREIGN KEY (store_id) REFERENCES stores(id)
+);
+
+-- Store products inside an order (what each store has to hand over for the gift box).
+CREATE TABLE IF NOT EXISTS order_store_items (
+  id TEXT PRIMARY KEY,
+  order_id TEXT NOT NULL,
+  store_id TEXT NOT NULL,
+  product_id TEXT,
+  name TEXT NOT NULL,
+  price INTEGER NOT NULL,                   -- price at order time, before any discount
+  sponsored INTEGER NOT NULL DEFAULT 0,     -- 1 = covered by this store's game-discount sponsorship
+  FOREIGN KEY (order_id) REFERENCES orders(id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_stores_status ON stores(status);
+CREATE INDEX IF NOT EXISTS idx_store_products_store ON store_products(store_id);
+CREATE INDEX IF NOT EXISTS idx_store_products_status ON store_products(status);
+CREATE INDEX IF NOT EXISTS idx_order_store_items_order ON order_store_items(order_id);
+CREATE INDEX IF NOT EXISTS idx_order_store_items_store ON order_store_items(store_id);

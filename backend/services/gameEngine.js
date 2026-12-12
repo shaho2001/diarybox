@@ -2,6 +2,7 @@ const crypto = require('crypto');
 const { randomUUID: uuid } = require('crypto');
 const db = require('../db/db');
 const { notify } = require('../utils/notify');
+const { pickSponsorStore } = require('./marketplace');
 const { toDbUtc, fromDbUtc, localDayKey, localTimeOnDay } = require('../utils/time');
 
 // All timestamps in game_sessions are UTC ("YYYY-MM-DD HH:MM:SS"). The admin's
@@ -122,20 +123,28 @@ function pickWinner(sessionId) {
 function finishSession(session) {
   const winnerId = pickWinner(session.id);
   let code = null;
+  let sponsor = null;
   db.tx(() => {
     db.prepare("UPDATE game_sessions SET status = 'finished', finished_at = ?, winner_user_id = ? WHERE id = ?")
       .run(toDbUtc(new Date()), winnerId, session.id);
     if (winnerId) {
       code = genCode(session.discount_percent);
-      db.prepare('INSERT INTO game_discount_codes (id, session_id, user_id, code, percent) VALUES (?,?,?,?,?)')
-        .run(uuid(), session.id, winnerId, code, session.discount_percent);
+      sponsor = pickSponsorStore(); // random approved store; null = Diari Box covers the discount
+      db.prepare('INSERT INTO game_discount_codes (id, session_id, user_id, code, percent, store_id) VALUES (?,?,?,?,?,?)')
+        .run(uuid(), session.id, winnerId, code, session.discount_percent, sponsor ? sponsor.id : null);
     }
   });
 
   const allParticipants = db.prepare('SELECT user_id FROM game_participants WHERE session_id = ?').all(session.id);
   if (winnerId) {
     const winner = db.prepare('SELECT name FROM users WHERE id = ?').get(winnerId);
-    notify(winnerId, '🏆 براوەی یاریی ئەمڕۆیت!', `پیرۆزە! کۆدی داشکاندنی ${session.discount_percent}%: ${code}`, '/game');
+    notify(winnerId, '🏆 براوەی یاریی ئەمڕۆیت!', sponsor
+      ? `پیرۆزە! داشکاندنی ${session.discount_percent}% لەسەر کاڵاکانی فرۆشگای "${sponsor.name}" (سپۆنسەر). کۆد: ${code}`
+      : `پیرۆزە! کۆدی داشکاندنی ${session.discount_percent}%: ${code}`, sponsor ? `/stores/${sponsor.id}` : '/game');
+    if (sponsor) {
+      notify(sponsor.owner_id, '🎮 فرۆشگاکەت سپۆنسەری یاری بوو',
+        `براوەی یاریی ئەمڕۆ داشکاندنی ${session.discount_percent}%ی لەسەر کاڵاکانی "${sponsor.name}" وەرگرت. چاوەڕێی داواکاری بکە!`, '/store');
+    }
     allParticipants.filter(p => p.user_id !== winnerId).forEach(p => {
       notify(p.user_id, '🎮 یاریەکە تەواو بوو', `${winner ? winner.name : 'یەکێک'} براوەی یاریی ئەمڕۆ بوو. سوپاس بۆ بەشداریت، بەختت لە یاریی داهاتوودا تاقی بکەوە!`, '/game');
     });

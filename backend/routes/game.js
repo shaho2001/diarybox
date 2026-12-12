@@ -1,6 +1,7 @@
 const express = require('express');
 const { randomUUID: uuid } = require('crypto');
 const db = require('../db/db');
+const { storeSummary } = require('../services/marketplace');
 const { requireAuth, optionalAuth } = require('../middleware/auth');
 const { fromDbUtc, toDbUtc } = require('../utils/time');
 
@@ -81,7 +82,7 @@ router.get('/current', optionalAuth, (req, res) => {
       : null;
     if (viewerId && session.winner_user_id === viewerId) {
       const code = db.prepare('SELECT * FROM game_discount_codes WHERE session_id = ? AND user_id = ?').get(session.id, viewerId);
-      out.my_discount_code = code ? { code: code.code, percent: code.percent, used: !!code.used } : null;
+      out.my_discount_code = code ? { code: code.code, percent: code.percent, used: !!code.used, store: activeSponsor(code.store_id) } : null;
     }
     // Let a viewer know when the next game is.
     const next = db.prepare("SELECT scheduled_at FROM game_sessions WHERE status = 'scheduled' ORDER BY scheduled_at ASC LIMIT 1").get();
@@ -148,8 +149,14 @@ router.get('/history', (req, res) => {
 
 // GET /api/game/my-codes  (my discount codes, newest first)
 router.get('/my-codes', requireAuth, (req, res) => {
-  const rows = db.prepare('SELECT code, percent, used, created_at FROM game_discount_codes WHERE user_id = ? ORDER BY created_at DESC, rowid DESC').all(req.user.id);
-  res.json({ codes: rows });
+  const rows = db.prepare('SELECT code, percent, used, created_at, store_id FROM game_discount_codes WHERE user_id = ? ORDER BY created_at DESC, rowid DESC').all(req.user.id);
+  res.json({ codes: rows.map(({ store_id, ...c }) => ({ ...c, store: activeSponsor(store_id) })) });
 });
+
+/** Sponsor store of a code, only while it is approved (otherwise Diari Box covers the whole order). */
+function activeSponsor(storeId) {
+  const s = storeSummary(storeId);
+  return s && s.status === 'approved' ? { id: s.id, name: s.name, logo_path: s.logo_path } : null;
+}
 
 module.exports = router;
