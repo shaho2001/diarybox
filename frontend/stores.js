@@ -594,23 +594,4 @@ async function adminStoreProducts(storeId) {
   } catch (e) { toast(e.message, 'error'); }
 }
 
-/* ---------- home: featured stores ---------- */
-function renderHomeStores() {
-  const list = (state.stores || []).slice(0, 10);
-  return `
-  <div class="section-heading reveal"><h2>🏪 فرۆشگاکان</h2><p>کاڵا لە فرۆشگای جیاواز هەڵبژێرە، ئێمە دەیکەین بە یەک بۆکسی دیاری</p></div>
-  ${list.length ? `
-  <div class="scroll-row reveal">
-    ${list.map(s => `
-      <button type="button" class="store-chip" onclick="openStore('${escapeHtml(s.id)}')">
-        ${storeLogo(s, 64)}
-        <b>${escapeHtml(s.name)}</b>
-        <small>${Number(s.product_count)} کاڵا</small>
-      </button>`).join('')}
-    <button type="button" class="store-chip more" onclick="setView('stores')"><span class="store-logo store-logo-empty" style="width:64px; height:64px; font-size:26px;">←</span><b>هەمووی</b><small>بینینی هەموو فرۆشگاکان</small></button>
-  </div>` : ''}
-  <div class="open-store-cta reveal">
-    <div><b>فرۆشگات هەیە؟</b><p>فرۆشگاکەت بە خۆڕایی لە ناو دیاری بۆکس بکەرەوە و کاڵاکانت بگەیەنە کڕیاری نوێ.</p></div>
-    <button class="btn gold" onclick="setView('myStore')">🏪 فرۆشگا بکەرەوە</button>
-  </div>`;
-}
+

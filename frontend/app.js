@@ -202,11 +202,11 @@ function setView(v) {
   if (v === 'notifications') { loadMyOrders(); loadNotifications(); }
   if (v === 'feed') loadFeed();
   if (v === 'admin') loadAdminData();
-  if (v === 'home') { loadGameState(); loadWishlist(); loadStores(); }
+  if (v === 'home') { state.feedTab = 'all'; loadGameState(); loadFeed(); }
   if (v === 'stores') { loadStores(); loadMyCodes(); }
   if (v === 'store') { loadStorePage(); loadMyCodes(); }
   if (v === 'myStore') loadMyStore();
-  if (v === 'builder') refreshCart();
+  if (v === 'builder') { refreshCart(); loadWishlist(); }
   if (v === 'profile') { loadWishlist(); loadMyCodes(); }
   if (v === 'game') { loadGameState(); loadGameHistory(); startGamePolling(); } else { stopGamePolling(); }
 }
@@ -249,6 +249,7 @@ function render() {
   app.classList.toggle('no-anim', !changed);
   app.innerHTML = `<div class="${changed ? 'view-enter' : ''}">${html}</div>`;
   setupReveal(changed);
+  if (state.view === 'home') watchFeedMore();
 }
 
 /** Fades sections in as they scroll into view (only on a fresh screen, not on data refreshes). */
@@ -520,95 +521,102 @@ function featuredTemplates() { return (state.catalogTemplates && state.catalogTe
 function builderItems() { return (state.catalogItems && state.catalogItems.length) ? state.catalogItems : []; }
 
 function renderHome() {
-  const templates = featuredTemplates();
   const first = escapeHtml((state.user && state.user.name || '').split(' ')[0]);
   return `
-  <div id="gameBanner"></div>
-  <section class="hero-card">
-    <span class="confetti cf1"></span><span class="confetti cf2"></span><span class="confetti cf3"></span><span class="confetti cf4"></span>
-    <div class="hero-art">${heroGiftSvg()}<span class="sparkle sp1"></span><span class="sparkle sp2"></span><span class="sparkle sp3"></span><span class="sparkle sp4"></span></div>
-    <div class="eyebrow">✨ ${first ? `سڵاو ${first}، ` : ''}بەخێربێیت بۆ دیاری بۆکس</div>
-    <h1 class="display">دیاریەک کە <span class="accent">لەبیر ناچێتەوە</span></h1>
-    <p class="lead">یارمەتیت دەدەین گونجاوترین دیاری بدۆزیتەوە، یان خۆت بۆکسێکی تایبەت دروست بکەیت و ڕاستەوخۆ بینێریت بۆ خۆشەویستەکانت.</p>
-    <div class="hero-actions">
-      <button class="btn gold lg" onclick="startQuiz()">🎯 دیاری بۆم بدۆزەرەوە</button>
-      <button class="btn glass lg" onclick="setView('builder')">🧩 بۆکسی خۆم دروست دەکەم</button>
+  <div class="home-col">
+  <div id="gameBanner">${gameBannerHtml()}</div>
+  <section class="hero-card hero-compact">
+    <span class="confetti cf1"></span><span class="confetti cf3"></span>
+    <div class="hc-top">
+      <div class="hc-text">
+        <div class="hc-hello">✨ ${first ? `سڵاو ${first}` : 'بەخێربێیت'}</div>
+        <h1 class="hc-title">دیاریەک کە <span class="accent">لەبیر ناچێتەوە</span></h1>
+      </div>
+      <div class="hc-art">${heroGiftSvg()}</div>
+    </div>
+    <div class="hc-actions">
+      <button class="btn gold small" onclick="startQuiz()">🎯 دیاری بۆم بدۆزەرەوە</button>
+      <button class="btn glass small" onclick="setView('builder')">🧩 بۆکسی خۆم</button>
     </div>
   </section>
-
-  <div class="quick-row stagger">
-    <button type="button" class="quick" onclick="startQuiz()"><span class="ti" style="background:var(--accent-tint)">🎯</span>دۆزینەوە</button>
-    <button type="button" class="quick" onclick="setView('builder')"><span class="ti" style="background:var(--primary-tint)">🧩</span>دروستکردن</button>
-    <button type="button" class="quick" onclick="setView('game')"><span class="ti" style="background:var(--rose-tint)">🎮</span>یاری</button>
-    <button type="button" class="quick" onclick="setView('stores')"><span class="ti" style="background:var(--ok-tint)">🏪</span>فرۆشگاکان</button>
-  </div>
-
-  <div class="section-heading reveal"><h2>چۆن کاردەکات؟</h2><p>سێ هەنگاوی سادە بۆ گەیاندنی دیاریەکی تەواو</p></div>
-  <div class="steps-grid reveal">
-    <div class="step-card"><div class="step-num">١</div><h4>هەڵبژاردن یان دیزاینکردن</h4><p>پرسیارەکان وەڵام بدەرەوە یان خۆت ئایتمەکان هەڵبژێرە</p></div>
-    <div class="step-card"><div class="step-num">٢</div><h4>پەسەندکردن و پارەدان</h4><p>تیمەکەمان داواکاریەکەت پەسەند دەکات، پاشان بە ئاسانی پارە دەدەیت</p></div>
-    <div class="step-card"><div class="step-num">٣</div><h4>گەیاندن</h4><p>دیاریەکەت ئامادە دەکرێت و دەگاتە دەست خۆت یان خۆشەویستەکەت</p></div>
-  </div>
-
-  ${renderHomeStores()}
-
-  <div class="section-heading reveal"><h2>بۆکسە بەناوبانگەکان</h2><p>یەکێکیان هەڵبژێرە بۆ دەستپێکردنی خێرا، یان 🤍 دابگرە بۆ پاشەکەوتکردن</p></div>
-  <div class="scroll-row reveal">
-    ${templates.map((t, i) => {
-      const saved = t.id && state.wishlistIds.has(t.id);
-      const c = /^#[0-9a-fA-F]{6}$/.test(t.color_hex || '') ? t.color_hex : '#7B4DFF';
-      return `
-      <div class="tpl-card" onclick="quickStartTemplate(${i})">
-        ${t.id && state.user ? `<button type="button" class="heart-btn ${saved ? 'on' : ''}" title="${saved ? 'لابردن لە دڵخوازەکان' : 'زیادکردن بۆ دڵخوازەکان'}" aria-label="دڵخواز" onclick="event.stopPropagation(); toggleWishlist('${escapeHtml(t.id)}')">${saved ? '❤️' : '🤍'}</button>` : ''}
-        <div class="tpl-art" style="background:linear-gradient(135deg, color-mix(in srgb, ${c} 30%, var(--surface)), color-mix(in srgb, ${c} 8%, var(--surface)));">${giftSvg(c, 64)}</div>
-        <div class="tpl-badge">تایبەت</div>
-        <h4>${escapeHtml(t.name)}</h4>
-        <div class="tpl-price num">${escapeHtml(t.price_label)} د.ع</div>
-        ${(t.items || []).length ? `<div class="tpl-items">${t.items.map(it => escapeHtml(it.label)).join(' · ')}</div>` : ''}
-      </div>`;
-    }).join('')}
-  </div>
-
-  <div class="section-heading reveal"><h2>بیروڕای کڕیاران</h2><p>نموونەیەک لە هەستی کڕیارانمان</p></div>
-  <div class="testi-grid reveal">
-    <div class="testi-card"><div class="testi-stars">★★★★★</div><p class="testi-quote">"بۆکسەکە زۆر جوان بوو، تەواو بەپێی ئەوەی داوام کرد بوو دروستکرابوو."</p><div class="testi-name">ئاڤان ک.</div><div class="testi-role">هەولێر</div></div>
-    <div class="testi-card"><div class="testi-stars">★★★★★</div><p class="testi-quote">"پرسیارەکان یارمەتیدەرن، نەمدەزانی چی بکڕم بۆ دایکم و ئەوان یارمەتیان دام."</p><div class="testi-name">هۆشیار م.</div><div class="testi-role">سلێمانی</div></div>
-    <div class="testi-card"><div class="testi-stars">★★★★☆</div><p class="testi-quote">"خزمەتگوزاری خێرا و پەیوەندی باش لەگەڵ تیمەکە."</p><div class="testi-name">شنۆ ع.</div><div class="testi-role">دهۆک</div></div>
-  </div>
-
-  ${renderFooter()}`;
+  ${renderHomeFeed()}
+  </div>`;
 }
 
-function renderFooter() {
-  const link = (icon, label, action) => `<button type="button" onclick="${action}">${icon} ${label}</button>`;
+/** Home is a social feed: a Facebook-style composer, then the community posts (endless scroll). */
+function renderHomeFeed() {
+  const posts = state.feedPosts || [];
+  const me = state.user || {};
   return `
-  <footer class="site-footer reveal">
-    <div class="footer-top">
-      <div class="footer-brand">
-        <div class="brand" onclick="setView('home')"><div class="brand-seal">${brandGlyph()}</div><div><div class="brand-name">دیاری بۆکس</div><div class="brand-tag">دیاریەکی جیاواز، هەر جارێک</div></div></div>
-        <p>دیاری گونجاو بدۆزەرەوە یان بۆکسی تایبەت بە خۆت دروست بکە، و ڕاستەوخۆ بینێرە بۆ ئەو کەسانەی خۆشت دەوێن.</p>
-      </div>
-      <div class="footer-col">
-        <h5>دیاری</h5>
-        ${link('🎯', 'دۆزینەوەی دیاری', 'startQuiz()')}
-        ${link('🧩', 'دروستکردنی بۆکس', "setView('builder')")}
-        ${link('🏪', 'فرۆشگاکان', "setView('stores')")}
-        ${link('❤️', 'دڵخوازەکانم', "setView('profile')")}
-      </div>
-      <div class="footer-col">
-        <h5>هەژمار و کۆمەڵگا</h5>
-        ${link('📦', 'داواکاریەکانم', "setView('notifications')")}
-        ${link('💬', 'کۆمەڵگا', "setView('feed')")}
-        ${link('🎮', 'یاریی ڕۆژانە', "setView('game')")}
-        ${link('🛍️', 'فرۆشگا بکەرەوە', "setView('myStore')")}
-      </div>
-    </div>
-    <div class="footer-bottom">
-      <span>© ٢٠٢٦ دیاری بۆکس</span>
-      <div class="footer-badges"><span>💳 FIB · کارت · کاش</span><span>📲 وەک ئەپ دابمەزرێنە</span></div>
-    </div>
-  </footer>`;
+  <div class="feed-head"><h2>📰 کۆمەڵگا</h2><button type="button" class="link-btn" onclick="state.feedTab='saved'; setView('feed')">🔖 هەڵگیراوەکانم</button></div>
+  ${renderComposer(me)}
+  ${!state.feedLoaded ? `<div class="post-skeleton"></div><div class="post-skeleton"></div>` :
+    posts.length === 0 ? `<div class="empty" style="padding:26px 20px;">هێشتا هیچ پۆستێک نییە. یەکەم کەس بە کە پۆست دەکات! ✍️</div>` : `
+  <div class="feed-list">${posts.map(p => renderPostCard(p)).join('')}</div>
+  ${state.feedHasMore ? `<div id="feedMore" class="feed-more"><button class="btn ghost small" onclick="loadMorePosts()">پۆستی زیاتر</button></div>` : `<div class="feed-end">🎁 هەموو پۆستەکانت بینی</div>`}`}`;
 }
+
+function renderComposer(me) {
+  if (state.feedPostedToday) {
+    return `<div class="composer done">${avatarHtml(me.avatar_path, 40)}<span>✅ ئەمڕۆ پۆستی خۆتت نارد — سبەینێ دەتوانیت پۆستێکی نوێ بنێریت.</span></div>`;
+  }
+  if (!state.composerOpen) {
+    return `
+    <div class="composer">
+      <div class="composer-row">
+        ${avatarHtml(me.avatar_path, 40)}
+        <button type="button" class="composer-fake" onclick="openComposer()">چی لە دڵتدایە، ${escapeHtml((me.name || '').split(' ')[0])}؟</button>
+      </div>
+      <div class="composer-tools">
+        <button type="button" onclick="openComposer(true)">🖼️ وێنە</button>
+        <button type="button" onclick="openComposer()">🎁 بیرۆکەی دیاری</button>
+      </div>
+    </div>`;
+  }
+  return `
+  <div class="composer open">
+    <div class="composer-row">${avatarHtml(me.avatar_path, 40)}<b>${escapeHtml(me.name || '')}</b></div>
+    <textarea id="feedText" maxlength="1000" placeholder="بیرۆکە یان بۆکسی دڵخوازت بنووسە..." oninput="state.feedComposerText=this.value; const c=document.getElementById('feedCount'); if(c) c.textContent=this.value.length;">${escapeHtml(state.feedComposerText)}</textarea>
+    <div id="composerPreview">${state.feedComposerPreview ? `<img src="${escapeHtml(state.feedComposerPreview)}" alt="" class="composer-img">` : ''}</div>
+    <div class="composer-foot">
+      <label class="btn ghost small" style="cursor:pointer;">🖼️ وێنە<input type="file" id="feedImageInput" accept="image/jpeg,image/png,image/webp,image/gif" hidden onchange="onFeedImage(this)"></label>
+      <span class="meta"><span id="feedCount" class="num">${state.feedComposerText.length}</span>/1000 · یەک پۆست لە ڕۆژێکدا</span>
+      <span style="display:flex; gap:8px;">
+        <button class="btn ghost small" onclick="closeComposer()">پاشگەزبوونەوە</button>
+        <button class="btn small" id="postBtn" onclick="submitPost()">بڵاوکردنەوە</button>
+      </span>
+    </div>
+  </div>`;
+}
+function openComposer(pickImage) {
+  state.composerOpen = true;
+  render();
+  const t = document.getElementById('feedText');
+  if (pickImage) { const i = document.getElementById('feedImageInput'); if (i) i.click(); }
+  else if (t) t.focus();
+}
+function closeComposer() {
+  state.composerOpen = false; state.feedComposerText = ''; state.feedComposerImage = null; state.feedComposerPreview = null;
+  render();
+}
+
+/** Loads the next page when the bottom of the home feed scrolls into view. */
+let feedMoreObserver = null;
+let feedMoreBusy = false;
+function watchFeedMore() {
+  const el = document.getElementById('feedMore');
+  if (!el || !('IntersectionObserver' in window)) return;
+  if (!feedMoreObserver) {
+    feedMoreObserver = new IntersectionObserver(async entries => {
+      if (!entries.some(e => e.isIntersecting) || feedMoreBusy || state.view !== 'home') return;
+      feedMoreBusy = true;
+      try { await loadMorePosts(); } finally { feedMoreBusy = false; }
+    }, { rootMargin: '600px 0px' });
+  }
+  feedMoreObserver.disconnect();
+  feedMoreObserver.observe(el);
+}
+
 function brandGlyph() {
   return `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${NAV_ICONS.gift}</svg>`;
 }
@@ -619,7 +627,7 @@ async function loadWishlist() {
     const data = await api('/wishlist');
     state.wishlist = data.wishlist;
     state.wishlistIds = new Set(data.ids);
-    if (state.view === 'home' || state.view === 'profile') render();
+    if (state.view === 'builder' || state.view === 'profile') render();
   } catch (e) { /* silent */ }
 }
 
@@ -636,9 +644,30 @@ async function toggleWishlist(templateId) {
 function startFromTemplate(t) {
   state.builderSel = {};
   (t.items || []).forEach(it => { state.builderSel[it.id] = true; });
-  state.builderNotes = `پێشنیاری خێرا لەسەر بنەمای: ${t.name}`;
+  // no note: a note would send the paid order to manual review
+  state.builderNotes = '';
   setView('builder');
   toast('ئایتمەکانی ئەم نموونەیە خۆکارانە هەڵبژێردران، دەتوانیت بیانگۆڕیت');
+}
+/** Popular ready-made boxes: a quick start for the builder (❤️ saves one to the wishlist). */
+function renderTemplateRow() {
+  const templates = featuredTemplates();
+  if (!templates.length) return '';
+  return `
+  <div class="tpl-strip-head"><b>⚡ دەستپێکی خێرا — بۆکسە بەناوبانگەکان</b><span class="meta">یەکێک هەڵبژێرە یان 🤍 دابگرە بۆ پاشەکەوتکردن</span></div>
+  <div class="scroll-row tpl-strip">
+    ${templates.map((t, i) => {
+      const saved = t.id && state.wishlistIds.has(t.id);
+      const c = /^#[0-9a-fA-F]{6}$/.test(t.color_hex || '') ? t.color_hex : '#7B4DFF';
+      return `
+      <div class="tpl-card" onclick="quickStartTemplate(${i})">
+        ${t.id && state.user ? `<button type="button" class="heart-btn ${saved ? 'on' : ''}" title="${saved ? 'لابردن لە دڵخوازەکان' : 'زیادکردن بۆ دڵخوازەکان'}" aria-label="دڵخواز" onclick="event.stopPropagation(); toggleWishlist('${escapeHtml(t.id)}')">${saved ? '❤️' : '🤍'}</button>` : ''}
+        <div class="tpl-art" style="background:linear-gradient(135deg, color-mix(in srgb, ${c} 30%, var(--surface)), color-mix(in srgb, ${c} 8%, var(--surface)));">${giftSvg(c, 48)}</div>
+        <h4>${escapeHtml(t.name)}</h4>
+        <div class="tpl-price num">${escapeHtml(t.price_label)} د.ع</div>
+      </div>`;
+    }).join('')}
+  </div>`;
 }
 function quickStartTemplate(idx) { startFromTemplate(featuredTemplates()[idx]); }
 function startFromWishlist(idx) { startFromTemplate(state.wishlist[idx]); }
@@ -783,6 +812,7 @@ function renderBuilder() {
   return `
   <div class="section-title">بۆکسی خۆتی دیاری دروست بکە</div>
   <div class="section-sub">ئایتمەکان هەڵبژێرە، وێنەیەک زیاد بکە ئەگەر بتەوێت، یان لە خانەی خوارەوە بنووسە پێویستیت چیە.</div>
+  ${renderTemplateRow()}
   <div class="card">
     <div class="items-grid">
       ${items.length === 0 ? `<div class="empty">هێشتا ئایتمێک لە بەشی بەڕێوەبردنەوە زیاد نەکراوە.</div>` : items.map(i => `
@@ -1320,8 +1350,8 @@ async function loadFeed() {
       state.feedTab === 'saved' ? Promise.resolve(null) : api('/posts/status/mine'),
     ]);
     if (state.feedTab === 'saved') state.feedSavedPosts = feedData.posts;
-    else { state.feedPosts = feedData.posts; state.feedHasMore = !!feedData.hasMore; state.feedPostedToday = statusData.postedToday; }
-    if (state.view === 'feed') render();
+    else { state.feedPosts = feedData.posts; state.feedHasMore = !!feedData.hasMore; state.feedPostedToday = statusData.postedToday; state.feedLoaded = true; }
+    if (state.view === 'feed' || state.view === 'home') render();
   } catch (e) { toast(e.message, 'error'); }
 }
 async function loadMorePosts() {
@@ -1339,6 +1369,10 @@ function onFeedImage(input) {
   const f = input.files[0] || null;
   if (f && !validImageFile(f)) { input.value = ''; state.feedComposerImage = null; return; }
   state.feedComposerImage = f;
+  if (state.feedComposerPreview) URL.revokeObjectURL(state.feedComposerPreview);
+  state.feedComposerPreview = f ? URL.createObjectURL(f) : null;
+  const box = document.getElementById('composerPreview');
+  if (box) box.innerHTML = state.feedComposerPreview ? `<img src="${state.feedComposerPreview}" alt="" class="composer-img">` : '';
 }
 
 function renderFeed() {
@@ -1351,20 +1385,10 @@ function renderFeed() {
     <div class="tab ${state.feedTab === 'saved' ? 'active' : ''}" onclick="setFeedTab('saved')">هەڵگیراوەکانم</div>
   </div>
 
-  ${state.feedTab === 'all' ? `
-  <div class="card" style="margin-bottom:20px;">
-    ${state.feedPostedToday ? `
-      <div class="empty" style="padding:16px;">✅ ئەمڕۆ پۆستی خۆتت نارد. سبەینێ دەتوانیت پۆستێکی نوێ بنێریت.</div>` : `
-      <label class="field" style="margin-top:0;">بیرۆکە یان بۆکسی دڵخوازت بنووسە (یەک پۆست بۆ هەر ڕۆژێک)</label>
-      <textarea id="feedText" maxlength="1000" placeholder="چیت لەبیرە بیبڵاوبکەرەوە..." oninput="state.feedComposerText=this.value; const c=document.getElementById('feedCount'); if(c) c.textContent=this.value.length;">${escapeHtml(state.feedComposerText)}</textarea>
-      <div class="meta" style="text-align:left;"><span id="feedCount" class="num">${state.feedComposerText.length}</span>/1000</div>
-      <label class="field">وێنە (ئارەزوومەندانە)</label>
-      <input type="file" accept="image/jpeg,image/png,image/webp,image/gif" onchange="onFeedImage(this)">
-      <div style="text-align:left; margin-top:10px;"><button class="btn small" id="postBtn" onclick="submitPost()">بڵاوکردنەوە</button></div>`}
-  </div>` : ''}
+  ${state.feedTab === 'all' ? renderComposer(state.user || {}) : ''}
 
   ${posts.length === 0 ? `<div class="empty" style="padding:26px 20px;">${state.feedTab === 'saved' ? 'هێشتا هیچ پۆستێکت هەڵنەگرتووە.' : 'هێشتا هیچ پۆستێک نییە. یەکەم کەس بە کە پۆست دەکات!'}</div>` : `
-  <div class="feed-list" style="display:flex; flex-direction:column; gap:16px;">
+  <div class="feed-list">
     ${posts.map(p => renderPostCard(p)).join('')}
   </div>
   ${state.feedTab === 'all' && state.feedHasMore ? `<div style="text-align:center; margin-top:18px;"><button class="btn ghost" onclick="loadMorePosts()">پۆستی زیاتر</button></div>` : ''}`}`;
@@ -1373,41 +1397,45 @@ function renderFeed() {
 function renderPostCard(p) {
   const canDelete = state.user && (state.user.role === 'admin' || state.user.id === p.user_id);
   const comments = state.feedOpenComments[p.id];
+  const pid = escapeHtml(p.id);
+  const likes = Number(p.reaction_count || 0), ncom = Number(p.comment_count || 0);
   return `
-  <div class="card post-card">
-    <div class="row-between" style="align-items:center;">
-      <div style="display:flex; align-items:center; gap:8px; font-weight:800;">
-        ${avatarHtml(p.author_avatar, 30)}
-        ${escapeHtml(p.author_name)}
+  <article class="post-card fb">
+    <div class="post-head">
+      ${avatarHtml(p.author_avatar, 42)}
+      <div class="post-who">
+        <b>${escapeHtml(p.author_name)}</b>
+        <span class="meta" title="${escapeHtml(fmtDateTime(p.created_at))}">${timeAgo(p.created_at)} · 🌍</span>
       </div>
-      <div style="display:flex; align-items:center; gap:8px;">
-        <span class="meta" title="${escapeHtml(fmtDateTime(p.created_at))}">${timeAgo(p.created_at)}</span>
-        ${canDelete ? `<button class="btn ghost small" onclick="deletePost('${escapeHtml(p.id)}')">سڕینەوە</button>` : ''}
-      </div>
+      ${canDelete ? `<button class="icon-btn small" title="سڕینەوە" aria-label="سڕینەوەی پۆست" onclick="deletePost('${pid}')">🗑️</button>` : ''}
     </div>
     ${p.text ? `<p class="post-text">${escapeHtml(p.text)}</p>` : ''}
     ${p.image_path ? `<img src="${fileUrl(p.image_path)}" alt="" loading="lazy" class="post-img" onclick="openImage(this.src)">` : ''}
-    <div class="row-between" style="margin-top:10px;">
-      <div style="display:flex; gap:10px;">
-        <button class="btn ${p.reacted_by_me ? '' : 'ghost'} small" aria-pressed="${!!p.reacted_by_me}" onclick="reactToPost('${escapeHtml(p.id)}')">${p.reacted_by_me ? '❤️' : '🤍'} ${p.reaction_count || 0}</button>
-        <button class="btn ghost small" onclick="toggleComments('${escapeHtml(p.id)}')">💬 ${p.comment_count || 0}</button>
-      </div>
-      <button class="btn ghost small" aria-pressed="${!!p.saved_by_me}" onclick="toggleSavePost('${escapeHtml(p.id)}')">${p.saved_by_me ? '🔖 هەڵگیراوە' : '🔖 هەڵگرتن'}</button>
+    ${likes || ncom ? `
+    <div class="post-stats">
+      <span>${likes ? `<span class="like-dot">❤</span> <span class="num">${likes}</span>` : ''}</span>
+      <button type="button" class="link-btn" onclick="toggleComments('${pid}')">${ncom ? `<span class="num">${ncom}</span> کۆمێنت` : ''}</button>
+    </div>` : ''}
+    <div class="post-actions">
+      <button type="button" class="${p.reacted_by_me ? 'on' : ''}" aria-pressed="${!!p.reacted_by_me}" onclick="reactToPost('${pid}')">${p.reacted_by_me ? '❤️' : '🤍'} حەزم لێیە</button>
+      <button type="button" onclick="toggleComments('${pid}')">💬 کۆمێنت</button>
+      <button type="button" class="${p.saved_by_me ? 'on' : ''}" aria-pressed="${!!p.saved_by_me}" onclick="toggleSavePost('${pid}')">🔖 ${p.saved_by_me ? 'هەڵگیراوە' : 'هەڵگرتن'}</button>
     </div>
     ${comments ? `
-      <div style="margin-top:14px; padding-top:14px; border-top:1px solid var(--border);">
-        ${comments.length === 0 ? `<div class="meta">هێشتا کۆمێنتێک نییە.</div>` : comments.map(c => `
+      <div class="post-comments">
+        ${comments.length === 0 ? `<div class="meta">هێشتا کۆمێنتێک نییە — یەکەم کەس بە.</div>` : comments.map(c => `
           <div class="comment">
-            ${avatarHtml(c.author_avatar, 24)}
-            <div style="flex:1;"><b>${escapeHtml(c.author_name)}</b> <span class="meta">${timeAgo(c.created_at)}</span><div>${escapeHtml(c.text)}</div></div>
-            ${(state.user && (state.user.role === 'admin' || state.user.id === c.user_id)) ? `<button class="btn ghost small" style="padding:2px 8px; font-size:10px;" onclick="deleteComment('${escapeHtml(c.id)}','${escapeHtml(p.id)}')">سڕینەوە</button>` : ''}
+            ${avatarHtml(c.author_avatar, 30)}
+            <div class="bubble"><b>${escapeHtml(c.author_name)}</b><div>${escapeHtml(c.text)}</div></div>
+            <div class="comment-meta"><span>${timeAgo(c.created_at)}</span>${(state.user && (state.user.role === 'admin' || state.user.id === c.user_id)) ? `<button type="button" class="link-btn" onclick="deleteComment('${escapeHtml(c.id)}','${pid}')">سڕینەوە</button>` : ''}</div>
           </div>`).join('')}
-        <div style="display:flex; gap:8px; margin-top:8px;">
-          <input type="text" maxlength="500" placeholder="کۆمێنتێک بنووسە..." style="flex:1;" id="comment-input-${escapeHtml(p.id)}" onkeydown="if(event.key==='Enter'){addComment('${escapeHtml(p.id)}')}">
-          <button class="btn small" onclick="addComment('${escapeHtml(p.id)}')">ناردن</button>
+        <div class="comment-form">
+          ${avatarHtml(state.user && state.user.avatar_path, 30)}
+          <input type="text" maxlength="500" placeholder="کۆمێنتێک بنووسە..." id="comment-input-${pid}" onkeydown="if(event.key==='Enter'){addComment('${pid}')}">
+          <button class="btn small" onclick="addComment('${pid}')" aria-label="ناردن">➤</button>
         </div>
       </div>` : ''}
-  </div>`;
+  </article>`;
 }
 
 function openImage(src) {
@@ -1429,6 +1457,9 @@ async function submitPost() {
     await api('/posts', { method: 'POST', body: form, isForm: true });
     state.feedComposerText = '';
     state.feedComposerImage = null;
+    if (state.feedComposerPreview) URL.revokeObjectURL(state.feedComposerPreview);
+    state.feedComposerPreview = null;
+    state.composerOpen = false;
     toast('پۆستەکەت بڵاوکرایەوە 🎉', 'success');
     await loadFeed();
   } catch (e) {
@@ -1597,11 +1628,13 @@ function updateGameCountdowns() {
 
 function renderGameBanner() {
   const el = document.getElementById('gameBanner');
-  if (!el) return;
+  if (el) el.innerHTML = gameBannerHtml();
+}
+function gameBannerHtml() {
   const g = state.gameSession;
-  if (!g || g.status === 'canceled' || g.status === 'finished') { el.innerHTML = ''; return; }
+  if (!g || g.status === 'canceled' || g.status === 'finished') return '';
   if (g.status === 'scheduled') {
-    el.innerHTML = `
+    return `
     <div class="card game-banner" onclick="setView('game')">
       <div class="row-between" style="align-items:center; margin-top:0;">
         <div><div style="font-weight:800;">🎮 یاریی ڕۆژانەی داشکاندن — ${Number(g.discount_percent)}٪</div><div class="meta">دەستپێدەکات لە <span class="num" data-countdown="${escapeHtml(g.scheduled_at)}">${gameCountdownText(g.scheduled_at)}</span></div></div>
@@ -1609,7 +1642,7 @@ function renderGameBanner() {
       </div>
     </div>`;
   } else if (g.status === 'live') {
-    el.innerHTML = `
+    return `
     <div class="card game-banner live" onclick="setView('game')">
       <div class="row-between" style="align-items:center; margin-top:0;">
         <div><div style="font-weight:800;">🔴 یاری ئێستا چالاکە!</div><div class="meta">${Number(g.alive_count)} کەس ماوە لە یاریەکە</div></div>
@@ -1617,6 +1650,7 @@ function renderGameBanner() {
       </div>
     </div>`;
   }
+  return '';
 }
 
 function renderWinnersWall() {
