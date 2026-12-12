@@ -16,6 +16,29 @@ const { visibleProductsByIds, storeSummary } = require('../services/marketplace'
 const router = express.Router();
 const upload = imageUpload({ maxMb: 5 });
 
+/**
+ * Called inside the tx when an order is rejected or canceled: open payment attempts are closed,
+ * and money already received is flagged so the admin gives it back. Returns true if a refund is due.
+ */
+function closeOrderPayments(order) {
+  const open = db.prepare("SELECT * FROM payments WHERE order_id = ? AND status = 'pending'").all(order.id);
+  db.prepare("UPDATE payments SET status = 'canceled' WHERE order_id = ? AND status = 'pending'").run(order.id);
+  // best effort: also close them at the provider (outside the tx, never blocks)
+  setImmediate(() => {
+    const payments = require('../services/payments');
+    open.filter(p => ['fib', 'stripe'].includes(p.provider))
+      .forEach(p => Promise.resolve().then(() => payments.cancelPayment(p)).catch(() => {}));
+  });
+  if (order.payment_status === 'paid') {
+    db.prepare("UPDATE orders SET payment_status = 'refund_due', updated_at = datetime('now') WHERE id = ?").run(order.id);
+    return true;
+  }
+  if (['pending', 'cod'].includes(order.payment_status)) {
+    db.prepare("UPDATE orders SET payment_status = 'unpaid', updated_at = datetime('now') WHERE id = ?").run(order.id);
+  }
+  return false;
+}
+
 const STATUS_LABEL = { pending: 'چاوەڕوانە', approved: 'پەسەندکرا', rejected: 'ڕەتکرایەوە', canceled: 'هەڵوەشێنرایەوە' };
 const AI_IMAGE_RE = /^\/uploads\/ai-[0-9a-f-]{36}\.jpg$/;
 
@@ -224,14 +247,15 @@ router.patch('/:id/status', requireAuth, requireAdmin, (req, res) => {
     return res.status(400).json({ error: 'order_canceled', message: 'ئەم داواکاریە لەلایەن کڕیارەوە هەڵوەشێنراوەتەوە.' });
   }
   if (order.status === status) return res.json({ order: withMessages([order])[0] });
-  if (order.payment_status === 'paid' && status !== 'approved') {
-    return res.status(400).json({ error: 'already_paid', message: 'پارەی ئەم داواکاریە دراوە؛ سەرەتا پارەکە بگەڕێنەوە بۆ کڕیار.' });
+  if (order.status === 'rejected' && ['refund_due', 'refunded'].includes(order.payment_status)) {
+    return res.status(400).json({ error: 'refunded', message: 'پارەی ئەم داواکاریە گەڕێندراوەتەوە یان دەگەڕێندرێتەوە؛ کڕیار دەبێت داواکاریەکی نوێ بنێرێت.' });
   }
 
+  let refundDue = false;
   db.tx(() => {
     db.prepare("UPDATE orders SET status = ?, updated_at = datetime('now') WHERE id = ?").run(status, order.id);
-    // A rejected order gives the customer's game discount code back.
-    if (status === 'rejected') releaseDiscount(order);
+    // A rejected order gives the customer's game discount code back, and any payment is closed/refunded.
+    if (status === 'rejected') { releaseDiscount(order); refundDue = closeOrderPayments(order); }
     if (order.status === 'rejected' && order.discount_code) {
       db.prepare('UPDATE game_discount_codes SET used = 1 WHERE code = ? AND user_id = ?').run(order.discount_code, order.user_id);
     }
@@ -248,7 +272,8 @@ router.patch('/:id/status', requireAuth, requireAdmin, (req, res) => {
   const owner = db.prepare('SELECT * FROM users WHERE id = ?').get(order.user_id);
   if (owner) {
     const label = STATUS_LABEL[status];
-    const payHint = status === 'approved' ? ' ئێستا دەتوانیت پارەکەی بدەیت.' : '';
+    const payHint = refundDue ? ' ئەو پارەیەی داوتە بۆت دەگەڕێندرێتەوە.'
+      : status === 'approved' && order.payment_status === 'unpaid' ? ' ئێستا دەتوانیت پارەکەی بدەیت.' : '';
     sendMail(
       owner.email,
       `داواکاریەکەت ${label} — دیاری بۆکس`,
@@ -295,6 +320,18 @@ router.patch('/:id/paid', requireAuth, requireAdmin, (req, res) => {
   res.json({ order: withMessages([getOrder(order.id)])[0] });
 });
 
+// PATCH /api/orders/:id/refunded  (admin: the money of a rejected/canceled order was given back)
+router.patch('/:id/refunded', requireAuth, requireAdmin, (req, res) => {
+  const order = getOrder(req.params.id);
+  if (!order) return res.status(404).json({ error: 'not_found' });
+  if (order.payment_status !== 'refund_due') {
+    return res.status(400).json({ error: 'no_refund_due', message: 'ئەم داواکاریە پارەی گەڕاندنەوەی لەسەر نییە.' });
+  }
+  db.prepare("UPDATE orders SET payment_status = 'refunded', updated_at = datetime('now') WHERE id = ?").run(order.id);
+  notify(order.user_id, 'پارەکەت گەڕێندرایەوە ↩️', `پارەی داواکاری "${order.title}" (${order.price.toLocaleString('en-US')} د.ع) بۆت گەڕێندرایەوە.`, `/orders/${order.id}`);
+  res.json({ order: withMessages([getOrder(order.id)])[0] });
+});
+
 // POST /api/orders/:id/cancel  (owner: cancel own pending order)
 router.post('/:id/cancel', requireAuth, (req, res) => {
   const order = getOrder(req.params.id);
@@ -302,11 +339,14 @@ router.post('/:id/cancel', requireAuth, (req, res) => {
   if (order.status !== 'pending') {
     return res.status(400).json({ error: 'not_cancelable', message: 'تەنها داواکاری چاوەڕوان دەتوانرێت هەڵبوەشێنرێتەوە.' });
   }
+  let refundDue = false;
   db.tx(() => {
     db.prepare("UPDATE orders SET status = 'canceled', updated_at = datetime('now') WHERE id = ?").run(order.id);
     releaseDiscount(order);
+    refundDue = closeOrderPayments(order);
   });
-  notifyAllAdmins('داواکاریەک هەڵوەشێنرایەوە', `${req.user.name} داواکاری "${order.title}"ی هەڵوەشاندەوە.`, `/orders/${order.id}`);
+  notifyAllAdmins('داواکاریەک هەڵوەشێنرایەوە',
+    `${req.user.name} داواکاری "${order.title}"ی هەڵوەشاندەوە.${refundDue ? ` ⚠️ پارەکەی دراوە (${order.price.toLocaleString('en-US')} د.ع) — بیگەڕێنەوە.` : ''}`, `/orders/${order.id}`);
   res.json({ order: withMessages([getOrder(order.id)])[0] });
 });
 

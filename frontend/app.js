@@ -885,6 +885,10 @@ let storeOnlyCode = null;
 async function openRecipientModal(order) {
   pendingOrder = order;
   state.sendToOther = false;
+  let methods = [];
+  try { methods = await loadPayMethods(); } catch (e) { methods = [{ id: 'cod', label: 'پارەدان لە کاتی گەیاندن' }]; }
+  // default to an online method when the shop has one
+  state.orderPayMethod = (methods.find(m => m.id !== 'cod') || methods[0] || { id: 'cod' }).id;
   state.recipient = { name: '', phone: '', address: '' };
   state.useDiscount = false;
   myUnusedDiscount = null;
@@ -913,9 +917,17 @@ async function openRecipientModal(order) {
       ${storeOnlyCode ? `<div class="meta" style="margin-top:12px;">🎁 کۆدی داشکاندنی ${Number(storeOnlyCode.percent)}٪ت هەیە، بەڵام تەنها لەسەر کاڵاکانی فرۆشگای <a href="javascript:void 0" onclick="closeModal(); openStore('${escapeHtml(storeOnlyCode.store.id)}')">${escapeHtml(storeOnlyCode.store.name)}</a> کاردەکات.</div>` : ''}
       <div class="toggle-line" onclick="toggleSendOther()"><div class="switch" id="sendOtherSwitch"></div><span>دەمەوێت ڕاستەوخۆ بۆ کەسێکی دیاری بنێرم</span></div>
       <div id="recipientFields"></div>
+      <div class="field" style="margin-top:16px;">💳 ڕێگەی پارەدان</div>
+      <div class="pay-methods compact" role="radiogroup" aria-label="ڕێگەی پارەدان">
+        ${methods.map(m => `
+          <button type="button" class="pay-method${m.id === state.orderPayMethod ? ' selected' : ''}" role="radio" aria-checked="${m.id === state.orderPayMethod}" data-method="${escapeHtml(m.id)}" onclick="pickOrderPayMethod('${escapeHtml(m.id)}')">
+            <span class="pay-icon">${PAY_ICON[m.id] || '💰'}</span><span>${escapeHtml(m.label)}</span><span class="pay-check">✓</span>
+          </button>`).join('')}
+      </div>
+      <div class="meta">ئەگەر ئەدمین داواکاریەکە ڕەت بکاتەوە یان خۆت هەڵیبوەشێنیتەوە، پارەکەت بۆ دەگەڕێندرێتەوە.</div>
       <div class="row-between">
         <button class="btn ghost small" onclick="closeModal()">پاشگەزبوونەوە</button>
-        <button class="btn small" id="confirmOrderBtn" onclick="confirmOrder()">ناردنی داواکاری</button>
+        <button class="btn small" id="confirmOrderBtn" onclick="confirmOrder()">${orderConfirmLabel()}</button>
       </div>
     </div>
   </div>`;
@@ -932,6 +944,18 @@ function toggleDiscountUse() {
   priceEl.innerHTML = state.useDiscount
     ? `<s style="opacity:.55">${money(pendingOrder.price)}</s> ${money(shown)}`
     : money(shown);
+}
+function orderConfirmLabel() {
+  return state.orderPayMethod && state.orderPayMethod !== 'cod' ? 'ناردن و پارەدان' : 'ناردنی داواکاری';
+}
+function pickOrderPayMethod(id) {
+  state.orderPayMethod = id;
+  document.querySelectorAll('.pay-methods.compact .pay-method').forEach(b => {
+    const on = b.dataset.method === id;
+    b.classList.toggle('selected', on); b.setAttribute('aria-checked', String(on));
+  });
+  const btn = document.getElementById('confirmOrderBtn');
+  if (btn && !btn.disabled) btn.textContent = orderConfirmLabel();
 }
 function toggleSendOther() {
   state.sendToOther = !state.sendToOther;
@@ -978,19 +1002,49 @@ async function confirmOrder() {
   if (pendingOrder.imageFile) form.append('image', pendingOrder.imageFile);
   else if (pendingOrder.aiImagePath) form.append('aiImagePath', pendingOrder.aiImagePath);
   const pendingOrderWasCustom = pendingOrder.type === 'custom';
+  const method = state.orderPayMethod || 'cod';
+  let order;
   try {
-    await api('/orders', { method: 'POST', body: form, isForm: true });
-    closeModal();
-    // reset the builder so the next box starts clean
-    state.builderSel = {}; state.builderNotes = ''; state.builderImageFile = null;
-    if (pendingOrderWasCustom) clearCart();
-    state.builderAiImage = null; state.builderAiSuggestion = null;
-    toast('داواکاریەکەت نێردرا! دەتوانیت لە بەشی ئاگەداری چاودێری بکەیت', 'success');
-    setView('notifications');
+    order = (await api('/orders', { method: 'POST', body: form, isForm: true })).order;
   } catch (e) {
     toast(e.message, 'error');
-    if (btn) { btn.disabled = false; btn.textContent = 'ناردنی داواکاری'; }
+    if (btn) { btn.disabled = false; btn.textContent = orderConfirmLabel(); }
+    return;
   }
+  closeModal();
+  // reset the builder so the next box starts clean
+  state.builderSel = {}; state.builderNotes = ''; state.builderImageFile = null;
+  if (pendingOrderWasCustom) clearCart();
+  state.builderAiImage = null; state.builderAiSuggestion = null;
+  setView('notifications');
+  await payNewOrder(order, method);
+}
+
+/** Starts paying for an order that was just sent. The order is saved either way, so a failure here
+ *  only means the customer finishes paying later from "my orders". */
+async function payNewOrder(order, method) {
+  if (!order) { toast('داواکاریەکەت نێردرا!', 'success'); return; }
+  let payment;
+  try {
+    payment = (await api(`/payments/orders/${encodeURIComponent(order.id)}`, { method: 'POST', body: { method } })).payment;
+  } catch (e) {
+    toast(`داواکاریەکەت نێردرا، بەڵام پارەدان دەستی پێنەکرد: ${e.message} — دەتوانیت لە داواکاریەکانم پارە بدەیت.`, 'error');
+    loadMyOrders();
+    return;
+  }
+  if (method === 'cod') {
+    toast('داواکاریەکەت نێردرا! پارەکە لە کاتی گەیاندندا دەدەیت 💵', 'success');
+    loadMyOrders();
+    return;
+  }
+  if (method === 'stripe') {
+    const url = payment.details && payment.details.checkoutUrl;
+    if (url && /^https:\/\/checkout\.stripe\.com\//.test(url)) { toast('دەچیتە پەڕەی پارەدانی کارت...'); window.location.href = url; return; }
+    toast('بەستەری پارەدان نادروستە — لە داواکاریەکانم دووبارە هەوڵبدەرەوە.', 'error');
+    return;
+  }
+  payOrderId = order.id;
+  renderPaymentStep(order, payment);
 }
 
 /* ============ PROFILE ============ */
@@ -1221,7 +1275,7 @@ function renderNotifications() {
         <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
           ${statusBadge(o.status)}
           ${paymentBadge(o)}
-          ${o.status === 'approved' && ['unpaid', 'pending'].includes(o.payment_status) ? `<button class="btn gold small" onclick="openPayModal('${escapeHtml(o.id)}')">💳 ${o.payment_status === 'pending' ? 'تەواوکردنی پارەدان' : 'پارەدان'}</button>` : ''}
+          ${['pending', 'approved'].includes(o.status) && ['unpaid', 'pending'].includes(o.payment_status) ? `<button class="btn gold small" onclick="openPayModal('${escapeHtml(o.id)}')">💳 ${o.payment_status === 'pending' ? 'تەواوکردنی پارەدان' : 'پارەدان'}</button>` : ''}
           <button class="btn ghost small" onclick="openChat('${escapeHtml(o.id)}')">💬 چات${o.messages && o.messages.length ? ` (${o.messages.length})` : ''}</button>
           ${o.status === 'pending' ? `<button class="btn ghost small" onclick="cancelMyOrder('${escapeHtml(o.id)}')">هەڵوەشاندنەوە</button>` : ''}
         </div>
@@ -1231,7 +1285,9 @@ function renderNotifications() {
 }
 
 async function cancelMyOrder(id) {
-  if (!confirm('دڵنیایت لە هەڵوەشاندنەوەی ئەم داواکاریە؟')) return;
+  const o = (state.myOrders || []).find(x => x.id === id);
+  const paid = o && o.payment_status === 'paid';
+  if (!confirm(paid ? 'دڵنیایت لە هەڵوەشاندنەوەی ئەم داواکاریە؟ ئەو پارەیەی داوتە بۆت دەگەڕێندرێتەوە.' : 'دڵنیایت لە هەڵوەشاندنەوەی ئەم داواکاریە؟')) return;
   try {
     await api(`/orders/${encodeURIComponent(id)}/cancel`, { method: 'POST' });
     toast('داواکاریەکە هەڵوەشێنرایەوە');
@@ -1797,6 +1853,7 @@ function renderAdminRequests(list) {
           ${statusBadge(o.status)}
           ${paymentBadge(o)}
           ${o.status === 'approved' && o.payment_status !== 'paid' ? `<button class="btn ghost small" onclick="adminMarkPaid('${id}')">💵 پارە وەرگیرا</button>` : ''}
+          ${o.payment_status === 'refund_due' ? `<button class="btn seal small" onclick="adminMarkRefunded('${id}')">↩️ پارە گەڕێندرایەوە</button>` : ''}
           ${o.status === 'pending' ? `
             <button class="btn small" onclick="setOrderStatus('${id}','approved')">پەسەندکردن</button>
             <button class="btn seal small" onclick="setOrderStatus('${id}','rejected')">ڕەتکردنەوە</button>` : ''}
@@ -1804,7 +1861,7 @@ function renderAdminRequests(list) {
             <button class="btn ${o.delivered ? 'ghost' : 'gold'} small" onclick="toggleDelivered('${id}', ${o.delivered ? 'false' : 'true'})">
               ${o.delivered ? '✓ گەیشتووە' : '📦 نیشانکردن وەک گەیشتوو'}
             </button>` : ''}
-          ${o.status === 'approved' || o.status === 'rejected' ? `<button class="btn ghost small" title="گەڕاندنەوە بۆ چاوەڕوان" onclick="setOrderStatus('${id}','pending')">↩︎</button>` : ''}
+          ${o.status === 'approved' || (o.status === 'rejected' && !['refund_due', 'refunded'].includes(o.payment_status)) ? `<button class="btn ghost small" title="گەڕاندنەوە بۆ چاوەڕوان" onclick="setOrderStatus('${id}','pending')">↩︎</button>` : ''}
           <button class="btn ghost small" onclick="openChat('${id}')">💬 چات${(o.messages || []).length ? ` (${o.messages.length})` : ''}</button>
         </div>
       </div>
@@ -2372,14 +2429,17 @@ function renderAdminStats() {
 }
 
 /* ============ PAYMENTS ============ */
-const PAY_TEXT = { unpaid: 'پارە نەدراوە', pending: 'چاوەڕوانی پارەدان', cod: 'پارەدان لە کاتی گەیاندن', paid: 'پارە دراوە' };
+const PAY_TEXT = { unpaid: 'پارە نەدراوە', pending: 'چاوەڕوانی پارەدان', cod: 'پارەدان لە کاتی گەیاندن', paid: 'پارە دراوە', refund_due: 'پارەکە دەگەڕێندرێتەوە', refunded: 'پارە گەڕێندرایەوە' };
 const PAY_ICON = { cod: '💵', fib: '🏦', stripe: '💳', test: '🧪' };
 let payMethodsCache = null;
 let payPollTimer = null;
 let payOrderId = null;
 
 function paymentBadge(o) {
-  if (o.status !== 'approved' && o.payment_status !== 'paid') return '';
+  if (['refund_due', 'refunded'].includes(o.payment_status)) {
+    return `<span class="badge ${o.payment_status === 'refunded' ? 'approved' : 'rejected'}">↩️ ${PAY_TEXT[o.payment_status]}</span>`;
+  }
+  if (!['pending', 'approved'].includes(o.status) && o.payment_status !== 'paid') return '';
   const cls = { paid: 'approved', cod: 'pending', pending: 'pending', unpaid: 'rejected' }[o.payment_status] || 'pending';
   return `<span class="badge ${cls}">${PAY_ICON[o.payment_method] || '💰'} ${PAY_TEXT[o.payment_status] || ''}</span>`;
 }
@@ -2535,6 +2595,15 @@ async function adminMarkPaid(id) {
   try {
     await api(`/orders/${encodeURIComponent(id)}/paid`, { method: 'PATCH' });
     toast('وەک پارەدراو تۆمارکرا 💰', 'success');
+    await loadAdminData();
+  } catch (e) { toast(e.message, 'error'); }
+}
+
+async function adminMarkRefunded(id) {
+  if (!confirm('دڵنیایت کە پارەی ئەم داواکاریە بۆ کڕیار گەڕێندراوەتەوە؟')) return;
+  try {
+    await api(`/orders/${encodeURIComponent(id)}/refunded`, { method: 'PATCH' });
+    toast('گەڕاندنەوەی پارە تۆمارکرا ↩️', 'success');
     await loadAdminData();
   } catch (e) { toast(e.message, 'error'); }
 }

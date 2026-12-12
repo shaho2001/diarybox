@@ -12,7 +12,8 @@ const wrap = require('../utils/asyncHandler');
 const router = express.Router();
 
 // Payment happens after the admin approves an order (the price is final by then).
-const PAYABLE_STATUSES = ['approved'];
+// Customers pay when they send the order (pending) or later, once approved.
+const PAYABLE_STATUSES = ['pending', 'approved'];
 
 /** Public base URL used for provider callbacks/redirects. Set PUBLIC_URL in production. */
 function baseUrl(req) {
@@ -34,8 +35,11 @@ function markPaid(paymentId) {
     const p = db.prepare('SELECT * FROM payments WHERE id = ?').get(paymentId);
     if (!p || p.status === 'paid') return null;
     db.prepare("UPDATE payments SET status = 'paid', paid_at = datetime('now') WHERE id = ?").run(p.id);
-    db.prepare("UPDATE orders SET payment_status = 'paid', payment_method = ?, paid_at = datetime('now'), updated_at = datetime('now') WHERE id = ?")
-      .run(p.provider, p.order_id);
+    // A payment that lands after the order was rejected/canceled must be given back.
+    const o = db.prepare('SELECT status FROM orders WHERE id = ?').get(p.order_id);
+    const ps = o && ['rejected', 'canceled'].includes(o.status) ? 'refund_due' : 'paid';
+    db.prepare("UPDATE orders SET payment_status = ?, payment_method = ?, paid_at = datetime('now'), updated_at = datetime('now') WHERE id = ?")
+      .run(ps, p.provider, p.order_id);
     // Any other open attempts for this order are now obsolete.
     db.prepare("UPDATE payments SET status = 'canceled' WHERE order_id = ? AND id != ? AND status = 'pending'").run(p.order_id, p.id);
     return p;
@@ -75,7 +79,7 @@ router.post('/orders/:orderId', requireAuth, rateLimit({ name: 'pay', windowMs: 
   const order = db.prepare('SELECT * FROM orders WHERE id = ?').get(req.params.orderId);
   if (!order || order.user_id !== req.user.id) return res.status(404).json({ error: 'not_found' });
   if (!PAYABLE_STATUSES.includes(order.status)) {
-    return res.status(400).json({ error: 'not_payable', message: 'دەتوانیت پارە بدەیت تەنها دوای ئەوەی داواکاریەکەت پەسەند کرا.' });
+    return res.status(400).json({ error: 'not_payable', message: 'ئەم داواکاریە ڕەتکراوەتەوە یان هەڵوەشێنراوەتەوە.' });
   }
   if (order.payment_status === 'paid') {
     return res.status(400).json({ error: 'already_paid', message: 'پارەی ئەم داواکاریە پێشتر دراوە.' });
@@ -143,7 +147,7 @@ router.post('/:id/confirm-test', requireAuth, (req, res) => {
 // body alone: the status is re-read from FIB's API before anything is marked paid.
 router.post('/fib/callback', wrap(async (req, res) => {
   const externalId = String((req.body || {}).id || (req.body || {}).paymentId || '');
-  const p = externalId ? db.prepare("SELECT * FROM payments WHERE provider = 'fib' AND external_id = ?").get(externalId) : null;
+  const p = externalId ? db.prepare("SELECT * FROM payments WHERE provider = 'fib' AND external_id = ? ORDER BY (status = 'pending') DESC, created_at DESC LIMIT 1").get(externalId) : null;
   if (p) {
     try { await refreshPayment(p); } catch (e) { console.error('[payments] FIB callback verify failed:', e.message); }
   }

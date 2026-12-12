@@ -33,6 +33,7 @@ addColumn('orders', 'items_json TEXT');
 addColumn('orders', 'updated_at TEXT');
 addColumn('game_answers', 'answer_ms INTEGER');
 // payment_status: 'unpaid' | 'pending' (online payment started) | 'cod' (pay on delivery) | 'paid'
+//                 | 'refund_due' (paid, then rejected/canceled) | 'refunded'
 addColumn('orders', "payment_status TEXT NOT NULL DEFAULT 'unpaid'");
 addColumn('orders', 'payment_method TEXT');
 addColumn('orders', 'paid_at TEXT');

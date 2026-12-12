@@ -799,3 +799,10 @@ tr:hover td{background:var(--surface-2);}
 .store-sum .net { background:linear-gradient(135deg,var(--primary),var(--primary-2)); border-color:transparent; }
 .store-sum .net span, .store-sum .net b { color:#fff; }
 @media (max-width:520px) { .store-sum { grid-template-columns:1fr 1fr; } .store-sum .net { grid-column:1 / -1; } }
+
+/* payment method picker inside the order modal */
+.pay-methods.compact{gap:8px; margin:6px 0 8px;}
+.pay-methods.compact .pay-method{min-height:50px; padding:10px 14px; font-size:14.5px;}
+.pay-method .pay-check{margin-inline-start:auto; width:24px; height:24px; border-radius:50%; display:grid; place-items:center; font-size:13px; color:transparent; border:1.5px solid var(--line-strong);}
+.pay-method.selected{border-color:var(--primary); background:var(--primary-tint);}
+.pay-method.selected .pay-check{background:var(--primary); border-color:var(--primary); color:#fff;}

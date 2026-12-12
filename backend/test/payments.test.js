@@ -83,19 +83,38 @@ test('all configured methods are offered', async () => {
   assert.deepEqual(ids, ['cod', 'fib', 'stripe', 'test']);
 });
 
-test('cannot pay before approval, or for someone else\'s order', async () => {
+async function newOrder() {
   const items = (await call('GET', '/catalog/items')).data.items;
   const form = new FormData();
   form.append('type', 'custom');
   form.append('itemIds', JSON.stringify([items[0].id]));
   const r = await realFetch(`${base}/orders`, { method: 'POST', headers: { Authorization: `Bearer ${cust.token}` }, body: form });
-  const order = (await r.json()).order;
-  assert.equal((await call('POST', `/payments/orders/${order.id}`, { token: cust.token, body: { method: 'test' } })).status, 400);
-  await call('PATCH', `/orders/${order.id}/status`, { token: owner.token, body: { status: 'approved' } });
+  return (await r.json()).order;
+}
+async function payTest(order) {
+  const start = await call('POST', `/payments/orders/${order.id}`, { token: cust.token, body: { method: 'test' } });
+  assert.equal(start.status, 201);
+  return call('POST', `/payments/${start.data.payment.id}/confirm-test`, { token: cust.token });
+}
+
+test('customers can pay when sending the order, but not for someone else\'s or a rejected one', async () => {
+  const order = await newOrder();
+  assert.equal(order.status, 'pending');
   assert.equal((await call('POST', `/payments/orders/${order.id}`, { token: owner.token, body: { method: 'test' } })).status, 404);
+  const done = await payTest(order);
+  assert.equal(done.data.payment.status, 'paid');
+  const o = (await call('GET', `/orders/${order.id}`, { token: cust.token })).data.order;
+  assert.equal(o.status, 'pending');
+  assert.equal(o.payment_status, 'paid');
+
+  const rejected = await newOrder();
+  await call('PATCH', `/orders/${rejected.id}/status`, { token: owner.token, body: { status: 'rejected' } });
+  const r = await call('POST', `/payments/orders/${rejected.id}`, { token: cust.token, body: { method: 'test' } });
+  assert.equal(r.status, 400);
+  assert.equal(r.data.error, 'not_payable');
 });
 
-test('test payment marks the order paid and blocks rejecting it', async () => {
+test('test payment marks the order paid; it cannot be paid twice', async () => {
   const order = await approvedOrder();
   const start = await call('POST', `/payments/orders/${order.id}`, { token: cust.token, body: { method: 'test' } });
   assert.equal(start.status, 201);
@@ -106,7 +125,46 @@ test('test payment marks the order paid and blocks rejecting it', async () => {
   assert.equal(o.payment_status, 'paid');
   assert.equal(o.payment.status, 'paid');
   assert.equal((await call('POST', `/payments/orders/${order.id}`, { token: cust.token, body: { method: 'test' } })).status, 400);
-  assert.equal((await call('PATCH', `/orders/${order.id}/status`, { token: owner.token, body: { status: 'rejected' } })).status, 400);
+});
+
+test('rejecting a paid order flags a refund; the admin records it; it cannot be re-approved', async () => {
+  const order = await newOrder();
+  await payTest(order);
+  const rej = await call('PATCH', `/orders/${order.id}/status`, { token: owner.token, body: { status: 'rejected' } });
+  assert.equal(rej.status, 200);
+  assert.equal(rej.data.order.payment_status, 'refund_due');
+  assert.equal((await call('PATCH', `/orders/${order.id}/status`, { token: owner.token, body: { status: 'approved' } })).status, 400);
+  assert.equal((await call('PATCH', `/orders/${order.id}/refunded`, { token: cust.token })).status, 403);
+  const ref = await call('PATCH', `/orders/${order.id}/refunded`, { token: owner.token });
+  assert.equal(ref.data.order.payment_status, 'refunded');
+  assert.equal((await call('PATCH', `/orders/${order.id}/refunded`, { token: owner.token })).status, 400);
+});
+
+test('a customer canceling a paid order gets a refund; an unfinished payment is closed', async () => {
+  const paid = await newOrder();
+  await payTest(paid);
+  let c = await call('POST', `/orders/${paid.id}/cancel`, { token: cust.token });
+  assert.equal(c.data.order.status, 'canceled');
+  assert.equal(c.data.order.payment_status, 'refund_due');
+
+  const open = await newOrder();
+  fake.fibStatus = 'UNPAID';
+  await call('POST', `/payments/orders/${open.id}`, { token: cust.token, body: { method: 'fib' } });
+  c = await call('POST', `/orders/${open.id}/cancel`, { token: cust.token });
+  assert.equal(c.data.order.payment_status, 'unpaid');
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM payments WHERE order_id = ? AND status = 'pending'").get(open.id).n, 0);
+});
+
+test('a payment that arrives after the order was rejected becomes a refund', async () => {
+  const order = await newOrder();
+  const start = await call('POST', `/payments/orders/${order.id}`, { token: cust.token, body: { method: 'test' } });
+  // simulate the provider confirming late: the attempt is still open in the provider's eyes
+  await call('PATCH', `/orders/${order.id}/status`, { token: owner.token, body: { status: 'rejected' } });
+  db.prepare("UPDATE payments SET status = 'pending' WHERE id = ?").run(start.data.payment.id);
+  require('../routes/payments').markPaid(start.data.payment.id);
+  const o = (await call('GET', `/orders/${order.id}`, { token: owner.token })).data.order;
+  assert.equal(o.status, 'rejected');
+  assert.equal(o.payment_status, 'refund_due');
 });
 
 test('cash on delivery, then the admin records the cash', async () => {
