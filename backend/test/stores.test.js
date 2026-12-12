@@ -43,7 +43,7 @@ async function call(method, p, { token, body } = {}) {
   return { status: res.status, data };
 }
 async function reg(name, email) {
-  return (await call('POST', '/auth/register', { body: { name, email, password: 'password123' } })).data;
+  return (await call('POST', '/auth/register', { body: { name, email, password: 'password123', phone: '0750' } })).data;
 }
 
 let store, productA, productB, store2, product2;

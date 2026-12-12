@@ -1,7 +1,7 @@
 const express = require('express');
 const { randomUUID: uuid } = require('crypto');
 const db = require('../db/db');
-const { requireAuth, optionalAuth } = require('../middleware/auth');
+const { requireAuth, optionalAuth, requirePhone } = require('../middleware/auth');
 const { rateLimit } = require('../middleware/rateLimit');
 const { imageUpload, removeUpload } = require('../middleware/upload');
 const { notify } = require('../utils/notify');
@@ -73,7 +73,7 @@ router.get('/status/mine', requireAuth, (req, res) => {
 });
 
 // POST /api/posts  (one per day per user)
-router.post('/', requireAuth, rateLimit({ name: 'posts', windowMs: 60 * 1000, max: 5 }), upload.single('image'), (req, res) => {
+router.post('/', requireAuth, requirePhone, rateLimit({ name: 'posts', windowMs: 60 * 1000, max: 5 }), upload.single('image'), (req, res) => {
   if (postedToday(req.user.id)) {
     if (req.file) removeUpload(`/uploads/${req.file.filename}`);
     return res.status(429).json({ error: 'daily_limit', message: 'لە ڕۆژێکدا تەنها یەک پۆست دەتوانیت بنێریت. سبەینێ دووبارە هەوڵبدەرەوە.' });

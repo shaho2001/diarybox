@@ -4,7 +4,7 @@ const path = require('path');
 const { randomUUID: uuid } = require('crypto');
 const db = require('../db/db');
 const { UPLOADS_DIR, ADMIN_EMAIL } = require('../config');
-const { requireAuth, requireAdmin } = require('../middleware/auth');
+const { requireAuth, requireAdmin, requirePhone } = require('../middleware/auth');
 const { rateLimit } = require('../middleware/rateLimit');
 const { imageUpload } = require('../middleware/upload');
 const { sendMail } = require('../utils/mailer');
@@ -142,6 +142,7 @@ function releaseDiscount(order) {
 router.post(
   '/',
   requireAuth,
+  requirePhone,
   rateLimit({ name: 'orders', windowMs: 60 * 60 * 1000, max: 20 }),
   upload.single('image'),
   (req, res) => {

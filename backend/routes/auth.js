@@ -2,8 +2,12 @@ const express = require('express');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const { randomUUID: uuid } = require('crypto');
+const fs = require('fs');
+const path = require('path');
 const db = require('../db/db');
-const { JWT_SECRET, ADMIN_EMAIL } = require('../config');
+const { JWT_SECRET, ADMIN_EMAIL, UPLOADS_DIR } = require('../config');
+const social = require('../services/socialAuth');
+const phoneVerify = require('../services/phoneVerify');
 const { requireAuth } = require('../middleware/auth');
 const { rateLimit } = require('../middleware/rateLimit');
 const { imageUpload, removeUpload } = require('../middleware/upload');
@@ -31,12 +35,23 @@ function signToken(user) {
   return jwt.sign({ id: user.id }, JWT_SECRET, { expiresIn: '30d' });
 }
 
+// Accounts created with Google/Facebook have no password: this value can never match a bcrypt hash.
+const NO_PASSWORD = '!';
+
 function publicUser(u) {
   return {
-    id: u.id, name: u.name, email: u.email, phone: u.phone, address: u.address,
+    id: u.id, name: u.name, email: isPlaceholderEmail(u.email) ? null : u.email, phone: u.phone, address: u.address,
     role: u.role, avatar_path: u.avatar_path || null, created_at: u.created_at,
+    phone_verified: !!u.phone_verified_at,
+    needs_phone: phoneVerify.needsPhone(u),
+    has_password: u.password_hash !== NO_PASSWORD,
+    linked: { google: !!u.google_id, facebook: !!u.facebook_id },
   };
 }
+
+// Facebook accounts may come without an email; they get a unique placeholder we never mail to.
+const PLACEHOLDER_DOMAIN = '@no-email.diaribox.local';
+function isPlaceholderEmail(email) { return typeof email === 'string' && email.endsWith(PLACEHOLDER_DOMAIN); }
 
 function isOwnerEmail(email) {
   return !!ADMIN_EMAIL && email === ADMIN_EMAIL;
@@ -105,6 +120,127 @@ router.post('/login', loginLimiter, wrap(async (req, res) => {
   res.json({ token: signToken(user), user: publicUser(user) });
 }));
 
+// GET /api/auth/providers — which sign-in methods are switched on (public client ids only)
+router.get('/providers', (req, res) => {
+  res.json({
+    google: social.googleClientId(),
+    facebook: social.facebookAppId(),
+    phoneVerification: phoneVerify.mode(),
+  });
+});
+
+const socialLimiter = rateLimit({ name: 'social', windowMs: 15 * 60 * 1000, max: 30, key: req => req.ip });
+
+/** Copies the provider's profile picture into our uploads (best effort, small images only). */
+async function importAvatar(userId, url) {
+  try {
+    const u = new URL(url);
+    if (u.protocol !== 'https:' || !/(^|\.)(googleusercontent\.com|fbcdn\.net|fbsbx\.com|facebook\.com)$/.test(u.hostname)) return null;
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 5000);
+    const r = await fetch(url, { signal: ctrl.signal }).finally(() => clearTimeout(t));
+    const type = (r.headers.get('content-type') || '').split(';')[0];
+    const ext = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp' }[type];
+    if (!r.ok || !ext) return null;
+    const buf = Buffer.from(await r.arrayBuffer());
+    if (buf.length === 0 || buf.length > 2 * 1024 * 1024) return null;
+    const name = `avatar-${userId}-${uuid()}${ext}`;
+    await fs.promises.writeFile(path.join(UPLOADS_DIR, name), buf);
+    return `/uploads/${name}`;
+  } catch (e) { return null; }
+}
+
+/**
+ * Finds the account for a Google/Facebook identity: first by the provider id, then by a verified
+ * email (so an existing email account — including the owner's — is linked, not duplicated), else creates one.
+ */
+async function socialSignIn(provider, info) {
+  if (!['google', 'facebook'].includes(provider)) throw new Error('unknown provider ' + provider);
+  const col = provider === 'google' ? 'google_id' : 'facebook_id';
+  let user = db.prepare(`SELECT * FROM users WHERE ${col} = ?`).get(info.providerId);
+  let isNew = false;
+  if (!user && info.email && info.emailVerified) {
+    user = db.prepare('SELECT * FROM users WHERE email = ?').get(info.email);
+    if (user) db.prepare(`UPDATE users SET ${col} = ? WHERE id = ?`).run(info.providerId, user.id);
+  }
+  if (!user) {
+    const id = uuid();
+    const emailFree = info.email && !db.prepare('SELECT id FROM users WHERE email = ?').get(info.email);
+    const email = emailFree && info.emailVerified ? info.email : `${provider}-${info.providerId}${PLACEHOLDER_DOMAIN}`;
+    const role = info.emailVerified && isOwnerEmail(email) ? 'admin' : 'customer';
+    db.prepare(`INSERT INTO users (id, name, email, password_hash, role, ${col}) VALUES (?, ?, ?, ?, ?, ?)`)
+      .run(id, (info.name || 'بەکارهێنەر').slice(0, 80), email, NO_PASSWORD, role, info.providerId);
+    if (info.picture) {
+      const avatar = await importAvatar(id, info.picture);
+      if (avatar) db.prepare('UPDATE users SET avatar_path = ? WHERE id = ?').run(avatar, id);
+    }
+    isNew = true;
+    user = { id };
+  }
+  user = db.prepare('SELECT * FROM users WHERE id = ?').get(user.id);
+  if (isOwnerEmail(user.email) && info.emailVerified && user.role !== 'admin') {
+    db.prepare("UPDATE users SET role = 'admin' WHERE id = ?").run(user.id);
+    user.role = 'admin';
+  }
+  return { user, isNew };
+}
+
+function socialHandler(provider, verify, field) {
+  return wrap(async (req, res) => {
+    let info;
+    try {
+      info = await verify((req.body || {})[field]);
+    } catch (e) {
+      if (e instanceof social.SocialAuthError) {
+        const disabled = /disabled$/.test(e.message);
+        return res.status(disabled ? 404 : 401).json({
+          error: disabled ? 'provider_disabled' : 'invalid_social_token',
+          message: disabled ? 'ئەم ڕێگەیەی چوونەژوورەوە چالاک نییە.' : 'چوونەژوورەوە سەرکەوتوو نەبوو، تکایە دووبارە هەوڵبدەرەوە.',
+        });
+      }
+      console.error(`[auth] ${provider} verify failed:`, e.message);
+      return res.status(502).json({ error: 'provider_unreachable', message: 'پەیوەندی بە ' + provider + ' سەرکەوتوو نەبوو، تکایە دووبارە هەوڵبدەرەوە.' });
+    }
+    const { user, isNew } = await socialSignIn(provider.toLowerCase(), info);
+    if (user.blocked) {
+      return res.status(403).json({ error: 'blocked', message: 'هەژمارەکەت بلۆک کراوە. پەیوەندی بە پشتگیری بکە.' });
+    }
+    res.status(isNew ? 201 : 200).json({ token: signToken(user), user: publicUser(user), isNew });
+  });
+}
+
+// POST /api/auth/google    { credential }   — the ID token from Google Identity Services
+router.post('/google', socialLimiter, socialHandler('Google', social.verifyGoogle, 'credential'));
+// POST /api/auth/facebook  { accessToken }  — the user access token from the Facebook JS SDK
+router.post('/facebook', socialLimiter, socialHandler('Facebook', social.verifyFacebook, 'accessToken'));
+
+const phoneLimiter = rateLimit({ name: 'phone', windowMs: 60 * 60 * 1000, max: 8, key: req => (req.user ? req.user.id : req.ip) });
+const verifyLimiter = rateLimit({ name: 'phone-verify', windowMs: 15 * 60 * 1000, max: 20, key: req => (req.user ? req.user.id : req.ip) });
+
+function phoneErr(res, e) {
+  if (e instanceof phoneVerify.PhoneError) return res.status(e.status).json({ error: e.code, message: e.message, ...e.extra });
+  throw e;
+}
+
+// POST /api/auth/phone/start  { phone }  — sends a WhatsApp code (or just saves the number when verification is off)
+router.post('/phone/start', requireAuth, phoneLimiter, wrap(async (req, res) => {
+  const user = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
+  try {
+    const r = await phoneVerify.startVerification(user, (req.body || {}).phone);
+    const fresh = db.prepare('SELECT * FROM users WHERE id = ?').get(user.id);
+    res.json({ ...r, user: publicUser(fresh) });
+  } catch (e) { return phoneErr(res, e); }
+}));
+
+// POST /api/auth/phone/verify  { code }
+router.post('/phone/verify', requireAuth, verifyLimiter, (req, res) => {
+  const user = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
+  try {
+    phoneVerify.confirmVerification(user, (req.body || {}).code);
+  } catch (e) { return phoneErr(res, e); }
+  res.json({ ok: true, user: publicUser(db.prepare('SELECT * FROM users WHERE id = ?').get(user.id)) });
+});
+
 // GET /api/auth/me
 router.get('/me', requireAuth, (req, res) => {
   const user = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
@@ -119,7 +255,13 @@ router.put('/me', requireAuth, (req, res) => {
   if (!user) return res.status(404).json({ error: 'not_found' });
   const name = body.name !== undefined ? str(body.name, 80) : user.name;
   if (!name) return res.status(400).json({ error: 'missing_name', message: 'ناو پێویستە.' });
-  const phone = body.phone !== undefined ? str(body.phone, 30) : user.phone;
+  let phone = user.phone;
+  if (body.phone !== undefined && str(body.phone, 30) !== user.phone) {
+    if (phoneVerify.mode() !== 'off') {
+      return res.status(400).json({ error: 'phone_needs_verification', message: 'بۆ گۆڕینی ژمارەی مۆبایل، دەبێت ژمارە نوێیەکە بە WhatsApp پشتڕاست بکەیتەوە.' });
+    }
+    phone = str(body.phone, 30);
+  }
   const address = body.address !== undefined ? str(body.address, 300) : user.address;
   db.prepare('UPDATE users SET name = ?, phone = ?, address = ? WHERE id = ?').run(name, phone, address, user.id);
   res.json({ user: publicUser(db.prepare('SELECT * FROM users WHERE id = ?').get(user.id)) });

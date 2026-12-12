@@ -33,6 +33,8 @@ function toHtml(subject, text) {
 }
 
 async function sendMail(to, subject, text) {
+  // Facebook accounts without an email get a placeholder address that must never be mailed.
+  if (!to || String(to).endsWith('@no-email.diaribox.local')) return { sent: false, reason: 'no_email' };
   const t = getTransporter();
   if (!t) {
     console.log(`[mailer] SMTP نەڕێکخراوە — ئیمەیل نەنێردرا. (بابەت: ${subject})`);

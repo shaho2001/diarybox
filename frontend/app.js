@@ -83,6 +83,10 @@ async function api(path, { method = 'GET', body, isForm = false } = {}) {
     if (state.token && (res.status === 401 || data.error === 'blocked') && !path.startsWith('/auth/login')) {
       logout(true);
     }
+    if (data.error === 'phone_required' && state.user && !state.user.needs_phone) {
+      state.user.needs_phone = true;
+      setTimeout(render, 0);
+    }
     const err = new Error(data.message || 'هەڵەیەک ڕوویدا');
     err.data = data;
     err.status = res.status;
@@ -224,6 +228,16 @@ function render() {
     state._renderedKey = 'auth';
     app.classList.remove('no-anim');
     app.innerHTML = renderAuth();
+    mountSocialButtons();
+    return;
+  }
+  // First sign-in (or changing the number): the one-time phone step comes before anything else.
+  if (state.user.needs_phone || state.phoneChange) {
+    const fresh = state._renderedKey !== 'phone';
+    state._renderedKey = 'phone';
+    app.classList.toggle('no-anim', !fresh);
+    app.innerHTML = renderPhoneStep();
+    mountPhoneStep();
     return;
   }
   if (state.view === 'admin' && state.user.role !== 'admin') state.view = 'home';
@@ -282,7 +296,7 @@ const DOCK_VIEWS = ['home', 'stores', 'store', 'game'];
 const CREATE_VIEWS = ['quiz', 'quizResult', 'builder'];
 function renderNav() {
   const bar = document.getElementById('bottomNav');
-  if (!state.user) { bar.innerHTML = ''; bar.style.display = 'none'; return; }
+  if (!state.user || state.user.needs_phone || state.phoneChange) { bar.innerHTML = ''; bar.style.display = 'none'; return; }
   bar.style.display = '';
   bar.className = 'bottom-nav';
   const gameLive = state.gameSession && state.gameSession.status === 'live';
@@ -405,6 +419,8 @@ function renderAuth() {
       </div>
     </div>
     <div class="auth-form-panel">
+      ${hasSocial() ? renderSocialAuth() : ''}
+      ${!hasSocial() || state.showEmailAuth ? `
       <div class="auth-tabs">
         <div class="auth-tab ${isLogin ? 'active' : ''}" onclick="switchAuthMode('login')">چوونەژوورەوە</div>
         <div class="auth-tab ${!isLogin ? 'active' : ''}" onclick="switchAuthMode('register')">هەژمارێکی نوێ</div>
@@ -422,7 +438,7 @@ function renderAuth() {
       </div>
       <div class="auth-switch">
         ${isLogin ? `هەژمارت نییە؟ <a onclick="switchAuthMode('register')">هەژمارێکی نوێ دروست بکە</a>` : `هەژمارت هەیە؟ <a onclick="switchAuthMode('login')">بچۆرەژوورەوە</a>`}
-      </div>
+      </div>` : ''}
     </div>
   </div>`;
 }
@@ -1098,9 +1114,10 @@ function renderProfile() {
     <div class="card">
       <div class="card-title">📝 زانیاریەکانم</div>
       <label class="field" for="pf-name">ناوی تەواو</label><input type="text" id="pf-name" maxlength="80" value="${escapeHtml(p.name)}">
-      <label class="field" for="pf-phone">ژمارەی مۆبایل</label><input type="tel" id="pf-phone" maxlength="30" value="${escapeHtml(p.phone || '')}">
+      ${profilePhoneField(p)}
       <label class="field" for="pf-address">ناونیشان</label><input type="text" id="pf-address" maxlength="300" value="${escapeHtml(p.address || '')}">
-      <label class="field">ئیمەیل</label><input type="email" value="${escapeHtml(p.email)}" disabled style="opacity:.6;">
+      ${p.email ? `<label class="field">ئیمەیل</label><input type="email" value="${escapeHtml(p.email)}" disabled style="opacity:.6;">` : ''}
+      ${p.linked && (p.linked.google || p.linked.facebook) ? `<div class="meta" style="margin-top:10px;">🔗 بەستراوە بە ${[p.linked.google ? 'Google' : '', p.linked.facebook ? 'Facebook' : ''].filter(Boolean).join(' و ')}</div>` : ''}
       <div style="margin-top:18px; text-align:left;"><button class="btn" onclick="saveProfile()">پاشەکەوتکردن</button></div>
     </div>
 
@@ -1129,12 +1146,12 @@ function renderProfile() {
           </div>`).join('')}
       </div>
 
-      <div class="card">
+      ${p.has_password === false ? '' : `<div class="card">
         <div class="card-title" style="margin-bottom:0;">🔒 گۆڕینی وشەی نهێنی</div>
         <label class="field" for="pw-current">وشەی نهێنی ئێستا</label><input type="password" id="pw-current" autocomplete="current-password">
         <label class="field" for="pw-new">وشەی نهێنی نوێ (لانیکەم ٨ پیت)</label><input type="password" id="pw-new" autocomplete="new-password">
         <div style="margin-top:14px; text-align:left;"><button class="btn ghost small" onclick="changePassword()">گۆڕین</button></div>
-      </div>
+      </div>`}
     </div>
   </div>`;
 }
@@ -1175,11 +1192,12 @@ async function uploadAvatar(input) {
 
 async function saveProfile() {
   const name = document.getElementById('pf-name').value.trim();
-  const phone = document.getElementById('pf-phone').value.trim();
+  const phoneEl = document.getElementById('pf-phone'); // only when phone verification is off
+  const phone = phoneEl ? phoneEl.value.trim() : undefined;
   const address = document.getElementById('pf-address').value.trim();
-  if (!name || !phone) { toast('تکایە ناو و ژمارەی مۆبایل پڕبکەرەوە'); return; }
+  if (!name || (phoneEl && !phone)) { toast('تکایە ناو و ژمارەی مۆبایل پڕبکەرەوە'); return; }
   try {
-    const data = await api('/auth/me', { method: 'PUT', body: { name, phone, address } });
+    const data = await api('/auth/me', { method: 'PUT', body: phoneEl ? { name, phone, address } : { name, address } });
     state.user = data.user;
     toast('پڕۆفایلەکەت پاشەکەوت کرا');
     render();
@@ -2782,7 +2800,9 @@ async function sendChat() {
 (async function init() {
   document.documentElement.setAttribute('data-theme', state.theme);
   render(); // boot spinner
-  await Promise.all([tryRestoreSession(), loadCatalog()]);
+  // stores.js / auth.js load after this file: wait until every script has run.
+  if (document.readyState === 'loading') await new Promise(r => document.addEventListener('DOMContentLoaded', r, { once: true }));
+  await Promise.all([tryRestoreSession(), loadCatalog(), loadProviders()]);
   state.booting = false;
   render();
   if (state.user) { refreshUnreadCount(); startNotifPolling(); loadWishlist(); }

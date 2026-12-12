@@ -301,3 +301,13 @@ CREATE TABLE IF NOT EXISTS shop_settings (
   auto_approve_paid INTEGER NOT NULL DEFAULT 1   -- approve paid orders automatically when nothing needs a human
 );
 INSERT OR IGNORE INTO shop_settings (id) VALUES (1);
+
+-- Phase 11: sign in with Google / Facebook, phone verification over WhatsApp
+CREATE TABLE IF NOT EXISTS phone_verifications (
+  user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  phone TEXT NOT NULL,
+  code_hash TEXT NOT NULL,          -- HMAC of the code, never the code itself
+  expires_at TEXT NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  sent_at TEXT NOT NULL
+);

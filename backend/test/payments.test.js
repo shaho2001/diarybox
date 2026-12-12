@@ -65,7 +65,7 @@ async function call(method, p, { token, body } = {}) {
   return { status: res.status, data, headers: res.headers };
 }
 async function reg(name, email) {
-  return (await call('POST', '/auth/register', { body: { name, email, password: 'password123' } })).data;
+  return (await call('POST', '/auth/register', { body: { name, email, password: 'password123', phone: '0750' } })).data;
 }
 async function approvedOrder() {
   const items = (await call('GET', '/catalog/items')).data.items;

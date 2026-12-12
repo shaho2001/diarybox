@@ -113,7 +113,7 @@ img{max-width:100%;}
 .reveal{opacity:0; transform:translateY(22px); transition:opacity .7s var(--ease), transform .7s var(--ease);}
 .reveal.in{opacity:1; transform:none;}
 /* data refreshes re-render the screen: don't replay entrance animations then */
-.no-anim .stagger > *, .no-anim .view-enter{animation:none;}
+.no-anim .stagger > *, .no-anim .view-enter, .no-anim .phone-card{animation:none;}
 .no-anim .reveal{opacity:1; transform:none; transition:none;}
 .skeleton{border-radius:12px; background:linear-gradient(90deg, var(--line) 25%, var(--line-strong) 37%, var(--line) 63%); background-size:400% 100%; animation:shimmer 1.4s ease-in-out infinite;}
 .blob{position:absolute; border-radius:50%; filter:blur(50px); pointer-events:none; z-index:0; animation:floaty 10s ease-in-out infinite;}
@@ -893,3 +893,43 @@ tr:hover td{background:var(--surface-2);}
 .tpl-strip .tpl-card{min-width:170px; padding:14px;}
 .tpl-strip .tpl-art{height:84px;}
 .tpl-strip h4{font-size:14px; margin:10px 0 4px;}
+
+/* ================= Sign in with Google / Facebook ================= */
+.social-auth{display:flex; flex-direction:column; gap:12px;}
+.social-head h3{font-size:22px; font-weight:900; margin:0 0 4px;}
+.social-head p{margin:0 0 6px; color:var(--ink-soft); font-size:14px;}
+.google-slot{position:relative; min-height:44px; display:flex; justify-content:center;}
+.google-slot #googleBtn{width:100%; display:flex; justify-content:center;}
+.social-busy{position:absolute; inset:0; display:grid; place-items:center; background:color-mix(in srgb, var(--surface) 70%, transparent); border-radius:99px;}
+.social-btn{display:flex; align-items:center; justify-content:center; gap:10px; width:100%; min-height:44px; border-radius:99px; border:none; font:inherit; font-size:15px; font-weight:800; cursor:pointer; transition:transform .2s var(--spring), filter .2s;}
+.social-btn:hover{filter:brightness(1.06);}
+.social-btn:active{transform:scale(.97);}
+.social-btn:disabled{opacity:.6; pointer-events:none;}
+.social-btn.fb{background:#1877F2; color:#fff;}
+.social-note{font-size:12.5px; color:var(--ink-faint); text-align:center; line-height:1.8;}
+.or-line{display:flex; align-items:center; gap:12px; color:var(--ink-faint); font-size:13px; margin:2px 0;}
+.or-line::before, .or-line::after{content:""; flex:1; height:1px; background:var(--line);}
+.email-toggle{align-self:center; margin-bottom:6px;}
+.social-auth + .auth-tabs{margin-top:8px;}
+
+/* ================= one-time phone step ================= */
+.phone-gate{min-height:calc(100vh - 140px); display:grid; place-items:center; padding:12px 0 40px;}
+.phone-card{width:100%; max-width:430px; background:var(--surface); border:1px solid var(--line); border-radius:28px; padding:30px 24px 22px; box-shadow:var(--shadow-lg); text-align:center; animation:fadeUp .5s var(--ease) both;}
+.phone-icon{width:74px; height:74px; margin:0 auto 14px; border-radius:24px; display:grid; place-items:center; color:#fff; background:linear-gradient(135deg,#25D366,#128C7E); box-shadow:0 14px 30px -12px rgba(18,140,126,.7);}
+.phone-card h2{font-size:21px; font-weight:900; margin:0 0 8px;}
+.lead-sm{color:var(--ink-soft); font-size:14px; line-height:1.9; margin:0 0 8px;}
+.phone-card .field{text-align:right;}
+.phone-card input[type=tel]{text-align:left; font-size:18px; letter-spacing:.5px;}
+.btn.wa{background:linear-gradient(135deg,#25D366,#128C7E); box-shadow:0 12px 26px -12px rgba(18,140,126,.8);}
+.btn.wa svg{margin-inline-end:4px;}
+.sent-to{font-size:14px; color:var(--ink-soft); line-height:1.9; margin:6px 0 12px;}
+.sent-to b{color:var(--ink);}
+.dev-code{font-size:13px; background:var(--accent-tint); border-radius:12px; padding:8px 12px; margin-bottom:12px;}
+.otp-input{text-align:center; font-size:30px !important; font-weight:800; letter-spacing:12px; padding:12px !important; border-radius:18px !important;}
+.otp-links{display:flex; justify-content:space-between; margin-top:12px;}
+.otp-links .link-btn:disabled{color:var(--ink-faint); cursor:default; text-decoration:none;}
+.phone-foot{margin-top:18px; padding-top:14px; border-top:1px solid var(--line);}
+.link-btn.muted{color:var(--ink-faint);}
+.phone-line{display:flex; align-items:center; gap:10px; flex-wrap:wrap; background:var(--surface-2); border-radius:14px; padding:10px 14px;}
+.phone-line .num{font-weight:800; font-size:15px;}
+.phone-line .btn{margin-inline-start:auto;}

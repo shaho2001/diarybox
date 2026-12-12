@@ -4,7 +4,7 @@
 const express = require('express');
 const { randomUUID: uuid } = require('crypto');
 const db = require('../db/db');
-const { requireAuth, requireAdmin } = require('../middleware/auth');
+const { requireAuth, requireAdmin, requirePhone } = require('../middleware/auth');
 const { rateLimit } = require('../middleware/rateLimit');
 const { imageUpload, removeUpload } = require('../middleware/upload');
 const { notify, notifyAllAdmins } = require('../utils/notify');
@@ -98,7 +98,7 @@ router.get('/mine', requireAuth, (req, res) => {
 });
 
 // POST /api/stores — apply to open a store
-router.post('/', requireAuth, rateLimit({ name: 'store-apply', windowMs: 60 * 60 * 1000, max: 5 }), logoUpload.single('logo'), (req, res) => {
+router.post('/', requireAuth, requirePhone, rateLimit({ name: 'store-apply', windowMs: 60 * 60 * 1000, max: 5 }), logoUpload.single('logo'), (req, res) => {
   const body = req.body || {};
   if (myStore(req.user.id)) {
     discardUpload(req);

@@ -44,6 +44,13 @@ addColumn('orders', 'discount_amount INTEGER');
 // Phase 10: paid orders can be approved automatically; otherwise the reason a human must look
 addColumn('orders', 'auto_approved INTEGER NOT NULL DEFAULT 0');
 addColumn('orders', 'review_reason TEXT');
+// Phase 11: social sign-in + verified phone
+addColumn('users', 'google_id TEXT');
+addColumn('users', 'facebook_id TEXT');
+addColumn('users', 'phone_verified_at TEXT');
+db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google ON users(google_id) WHERE google_id IS NOT NULL');
+db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_facebook ON users(facebook_id) WHERE facebook_id IS NOT NULL');
+db.exec('CREATE INDEX IF NOT EXISTS idx_users_phone ON users(phone)');
 
 // Daily game sessions get a local calendar key so "one game per day" works across time zones.
 if (!hasColumn('game_sessions', 'day_key')) {
