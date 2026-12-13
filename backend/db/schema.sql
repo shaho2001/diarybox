@@ -324,3 +324,13 @@ CREATE TABLE IF NOT EXISTS telegram_links (
   mismatch_phone TEXT               -- set when the Telegram account sent a different number
 );
 CREATE INDEX IF NOT EXISTS idx_telegram_links_tg ON telegram_links(tg_user_id);
+
+-- One-time codes that prove a user owns their email address (services/emailVerify.js)
+CREATE TABLE IF NOT EXISTS email_verifications (
+  user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  email TEXT NOT NULL,
+  code_hash TEXT NOT NULL,          -- HMAC of the code, never the code itself
+  expires_at TEXT NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  sent_at TEXT NOT NULL
+);

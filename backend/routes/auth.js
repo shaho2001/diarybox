@@ -10,6 +10,7 @@ const social = require('../services/socialAuth');
 const phoneVerify = require('../services/phoneVerify');
 const telegramVerify = require('../services/telegramVerify');
 const { emailProblem } = require('../services/emailCheck');
+const emailVerify = require('../services/emailVerify');
 const { requireAuth } = require('../middleware/auth');
 const { rateLimit } = require('../middleware/rateLimit');
 const { imageUpload, removeUpload } = require('../middleware/upload');
@@ -44,6 +45,8 @@ function publicUser(u) {
   return {
     id: u.id, name: u.name, email: isPlaceholderEmail(u.email) ? null : u.email, phone: u.phone, address: u.address,
     role: u.role, avatar_path: u.avatar_path || null, created_at: u.created_at,
+    email_verified: !!u.email_verified_at,
+    needs_email: emailVerify.needsEmail(u),
     phone_verified: !!u.phone_verified_at,
     phone_pending: !u.phone_verified_at && !!u.phone_review_at,   // waiting for an admin to approve it
     can_use_offers: phoneVerify.canUseOffers(u),                  // the daily game and discount codes
@@ -63,6 +66,11 @@ function isOwnerEmail(email) {
 
 // POST /api/auth/register
 router.post('/register', registerLimiter, wrap(async (req, res) => {
+  // With Google sign-in on, new accounts are made only through Google, which has already proven the
+  // email belongs to the person — nobody can sign up with someone else's address.
+  if (social.googleClientId()) {
+    return res.status(403).json({ error: 'google_only', message: 'هەژماری نوێ تەنها بە Google دروست دەکرێت. دوگمەی «Sign in with Google» دابگرە.' });
+  }
   const body = req.body || {};
   const name = str(body.name, 80);
   const email = str(body.email, 254, '').toLowerCase();
@@ -84,8 +92,17 @@ router.post('/register', registerLimiter, wrap(async (req, res) => {
   if (password.length < MIN_PASSWORD || password.length > 128) {
     return res.status(400).json({ error: 'weak_password', message: `وشەی نهێنی پێویستە لانیکەم ${MIN_PASSWORD} پیت بێت.` });
   }
-  if (db.prepare('SELECT id FROM users WHERE email = ?').get(email)) {
-    return res.status(409).json({ error: 'email_taken', message: 'ئەم ئیمەیلە پێشتر تۆمارکراوە.' });
+  const existing = db.prepare('SELECT * FROM users WHERE email = ?').get(email);
+  if (existing) {
+    // Someone may have signed up with an address that isn't theirs: an account that never proved its
+    // email and has done nothing yet doesn't block the real owner, who simply signs up again.
+    const unproven = emailVerify.mode() !== 'off' && !existing.email_verified_at && existing.password_hash !== NO_PASSWORD
+      && existing.role !== 'admin' && !isOwnerEmail(existing.email)
+      && !db.prepare('SELECT 1 FROM orders WHERE user_id = ? UNION SELECT 1 FROM posts WHERE user_id = ? UNION SELECT 1 FROM stores WHERE owner_id = ? LIMIT 1').get(existing.id, existing.id, existing.id);
+    if (!unproven) return res.status(409).json({ error: 'email_taken', message: 'ئەم ئیمەیلە پێشتر تۆمارکراوە.' });
+    // retire it: it keeps nothing worth keeping, can't sign in any more and frees the address
+    db.prepare('UPDATE users SET email = ?, password_hash = ?, blocked = 1 WHERE id = ?')
+      .run(`replaced-${existing.id}${PLACEHOLDER_DOMAIN}`, NO_PASSWORD, existing.id);
   }
 
   const user = {
@@ -101,8 +118,14 @@ router.post('/register', registerLimiter, wrap(async (req, res) => {
     'INSERT INTO users (id, name, email, password_hash, phone, address, role) VALUES (?, ?, ?, ?, ?, ?, ?)'
   ).run(user.id, user.name, user.email, user.password_hash, user.phone, user.address, user.role);
 
+  // mail the code that proves the address (the account can't be used until it is typed back)
+  let emailCode = null;
+  if (emailVerify.mode() !== 'off') {
+    try { emailCode = await emailVerify.sendCode(db.prepare('SELECT * FROM users WHERE id = ?').get(user.id)); }
+    catch (e) { emailCode = { error: e.message }; }
+  }
   const fresh = db.prepare('SELECT * FROM users WHERE id = ?').get(user.id);
-  res.status(201).json({ token: signToken(fresh), user: publicUser(fresh) });
+  res.status(201).json({ token: signToken(fresh), user: publicUser(fresh), emailCode });
 }));
 
 // POST /api/auth/login
@@ -134,6 +157,7 @@ const providersData = () => ({
   google: social.googleClientId(),
   facebook: social.facebookAppId(),
   phoneVerification: phoneVerify.mode(),
+  emailSignup: !social.googleClientId(),   // new accounts with email + password (only when Google is off)
 });
 router.get('/providers', (req, res) => res.json(providersData()));
 
@@ -169,14 +193,21 @@ async function socialSignIn(provider, info) {
   let isNew = false;
   if (!user && info.email && info.emailVerified) {
     user = db.prepare('SELECT * FROM users WHERE email = ?').get(info.email);
-    if (user) db.prepare(`UPDATE users SET ${col} = ? WHERE id = ?`).run(info.providerId, user.id);
+    if (user) {
+      db.prepare(`UPDATE users SET ${col} = ? WHERE id = ?`).run(info.providerId, user.id);
+      if (!user.email_verified_at) {
+        // the provider proves this person owns the address; a password set by someone who never
+        // proved it stops working (the owner signs in with the provider from now on)
+        db.prepare("UPDATE users SET email_verified_at = datetime('now'), password_hash = ? WHERE id = ?").run(NO_PASSWORD, user.id);
+      }
+    }
   }
   if (!user) {
     const id = uuid();
     const emailFree = info.email && !db.prepare('SELECT id FROM users WHERE email = ?').get(info.email);
     const email = emailFree && info.emailVerified ? info.email : `${provider}-${info.providerId}${PLACEHOLDER_DOMAIN}`;
     const role = info.emailVerified && isOwnerEmail(email) ? 'admin' : 'customer';
-    db.prepare(`INSERT INTO users (id, name, email, password_hash, role, ${col}) VALUES (?, ?, ?, ?, ?, ?)`)
+    db.prepare(`INSERT INTO users (id, name, email, password_hash, role, ${col}, email_verified_at) VALUES (?, ?, ?, ?, ?, ?, ${info.emailVerified ? "datetime('now')" : 'NULL'})`)
       .run(id, (info.name || 'بەکارهێنەر').slice(0, 80), email, NO_PASSWORD, role, info.providerId);
     if (info.picture) {
       const avatar = await importAvatar(id, info.picture);
@@ -229,6 +260,25 @@ function phoneErr(res, e) {
   if (e instanceof phoneVerify.PhoneError) return res.status(e.status).json({ error: e.code, message: e.message, ...e.extra });
   throw e;
 }
+
+/* ---------- email ownership: a mailed 6-digit code ---------- */
+const emailSendLimiter = rateLimit({ name: 'email-send', windowMs: 60 * 60 * 1000, max: 6, key: req => (req.user ? req.user.id : req.ip) });
+const emailVerifyLimiter = rateLimit({ name: 'email-verify', windowMs: 15 * 60 * 1000, max: 20, key: req => (req.user ? req.user.id : req.ip) });
+function emailErr(res, e) {
+  if (e instanceof emailVerify.EmailError) return res.status(e.status).json({ error: e.code, message: e.message, ...e.extra });
+  throw e;
+}
+// POST /api/auth/email/send — mails a (new) code to the account's address
+router.post('/email/send', requireAuth, emailSendLimiter, wrap(async (req, res) => {
+  const user = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
+  try { res.json(await emailVerify.sendCode(user)); } catch (e) { return emailErr(res, e); }
+}));
+// POST /api/auth/email/verify  { code }
+router.post('/email/verify', requireAuth, emailVerifyLimiter, (req, res) => {
+  const user = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
+  try { emailVerify.confirmCode(user, (req.body || {}).code); } catch (e) { return emailErr(res, e); }
+  res.json({ ok: true, user: publicUser(db.prepare('SELECT * FROM users WHERE id = ?').get(user.id)) });
+});
 
 // POST /api/auth/phone/start  { phone }  — sends a WhatsApp code (or just saves the number when verification is off)
 router.post('/phone/start', requireAuth, phoneLimiter, wrap(async (req, res) => {

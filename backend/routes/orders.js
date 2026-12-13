@@ -210,7 +210,7 @@ router.post(
     }
 
     // Offers (game discount codes) are only for accounts with a verified phone number.
-    if (body.discountCode && !canUseOffers(db.prepare('SELECT phone, phone_verified_at FROM users WHERE id = ?').get(req.user.id))) {
+    if (body.discountCode && !canUseOffers(db.prepare('SELECT email, email_verified_at, phone, phone_verified_at FROM users WHERE id = ?').get(req.user.id))) {
       return res.status(403).json({ error: 'phone_unverified', message: OFFERS_NEED_VERIFIED_MSG });
     }
 

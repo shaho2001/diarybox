@@ -159,6 +159,7 @@ const OFFERS_NEED_VERIFIED_MSG = 'بۆ بەکارهێنانی ئۆفەر و دا
  *  With verification switched off there is nothing to verify, so a phone number is enough. */
 function canUseOffers(u) {
   if (!u) return false;
+  if ('email' in u && require('./emailVerify').needsEmail(u)) return false;
   return mode() === 'off' ? !!u.phone : !!u.phone_verified_at;
 }
 

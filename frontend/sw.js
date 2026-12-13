@@ -3,7 +3,7 @@
  *   right away; the cached copy is only used when the phone is offline.
  * - API calls and uploads are never cached (prices, orders and payments must be live).
  * Bump VERSION when the list of shell files changes. */
-const VERSION = 'v20';
+const VERSION = 'v23';
 const SHELL_CACHE = `diaribox-shell-${VERSION}`;
 const FONT_CACHE = 'diaribox-fonts';
 const SHELL = ['/', '/index.html', '/app.js', '/btnicons.js', '/stores.js', '/auth.js', '/styles.css', '/config.js', '/manifest.webmanifest',

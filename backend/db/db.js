@@ -50,6 +50,11 @@ addColumn('users', 'facebook_id TEXT');
 addColumn('users', 'phone_verified_at TEXT');
 // a typed number waiting for an admin to approve it (people without Telegram)
 addColumn('users', 'phone_review_at TEXT');
+// the email address was proven with a mailed code (services/emailVerify.js); Google accounts count as proven
+if (!hasColumn('users', 'email_verified_at')) {
+  db.exec('ALTER TABLE users ADD COLUMN email_verified_at TEXT');
+  db.exec("UPDATE users SET email_verified_at = datetime('now') WHERE google_id IS NOT NULL");
+}
 // Telegram verification is for the number the user typed; the bot only accepts that same number
 addColumn('telegram_links', 'phone TEXT');
 addColumn('telegram_links', 'mismatch_phone TEXT');

@@ -95,7 +95,7 @@ router.get('/current', optionalAuth, (req, res) => {
 
 /** The daily game is an offer: only accounts with a verified phone may play (one person, one account). */
 function requireVerifiedPhone(req, res, next) {
-  const u = db.prepare('SELECT phone, phone_verified_at FROM users WHERE id = ?').get(req.user.id);
+  const u = db.prepare('SELECT email, email_verified_at, phone, phone_verified_at FROM users WHERE id = ?').get(req.user.id);
   if (!canUseOffers(u)) return res.status(403).json({ error: 'phone_unverified', message: OFFERS_NEED_VERIFIED_MSG });
   next();
 }

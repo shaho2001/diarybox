@@ -85,7 +85,13 @@ async function verifyPhone(token, phone) {
 
 test('providers endpoint lists the enabled sign-in methods', async () => {
   const r = await call('GET', '/auth/providers');
-  assert.deepEqual(r.data, { google: process.env.GOOGLE_CLIENT_ID, facebook: '1234', phoneVerification: 'whatsapp' });
+  assert.deepEqual(r.data, { google: process.env.GOOGLE_CLIENT_ID, facebook: '1234', phoneVerification: 'whatsapp', emailSignup: false });
+});
+
+test('with Google on, new accounts can only be made through Google', async () => {
+  const r = await call('POST', '/auth/register', { body: { name: 'X', email: 'someone@example.org', password: 'password123' } });
+  assert.equal(r.status, 403);
+  assert.equal(r.data.error, 'google_only');
 });
 
 test('Google sign-up creates an account that must verify its phone first', async () => {
@@ -115,7 +121,11 @@ test('Google tokens for another app, unverified issuers or expired ones are refu
 });
 
 test('Google sign-in links to an existing email account (and the owner stays admin)', async () => {
-  const reg = await call('POST', '/auth/register', { body: { name: 'Owner', email: 'owner@test.local', password: 'password123' } });
+  // an account made earlier with email + password (before sign-up became Google-only)
+  const hash = await require('bcryptjs').hash('password123', 4);
+  db.prepare("INSERT INTO users (id, name, email, password_hash, role) VALUES ('legacy-owner', 'Owner', 'owner@test.local', ?, 'admin')").run(hash);
+  const reg = await call('POST', '/auth/login', { body: { email: 'owner@test.local', password: 'password123' } });
+  assert.equal(reg.status, 200, 'old accounts can still sign in with their password');
   assert.equal(reg.data.user.role, 'admin');
   const tok = googleToken('owner', { sub: 'g-owner', email: 'owner@test.local', name: 'Owner G' });
   const r = await call('POST', '/auth/google', { body: { credential: tok } });

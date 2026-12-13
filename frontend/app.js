@@ -112,6 +112,10 @@ async function api(path, { method = 'GET', body, isForm = false } = {}) {
     if (state.token && (res.status === 401 || data.error === 'blocked') && !path.startsWith('/auth/login')) {
       logout(true);
     }
+    if (data.error === 'email_required' && state.user && !state.user.needs_email) {
+      state.user.needs_email = true;
+      setTimeout(render, 0);
+    }
     if (data.error === 'phone_required' && state.user && !state.user.needs_phone) {
       state.user.needs_phone = true;
       setTimeout(render, 0);
@@ -278,7 +282,7 @@ window.addEventListener('popstate', () => {
   const modal = document.querySelector('#modalRoot .modal-bg');
   const sheet = document.querySelector('#sheetRoot .sheet-bg');
   if (modal || sheet) { if (modal) closeModal(); else closeSheet(); pushNavEntry(); return; }
-  if (!state.user || state.user.needs_phone) return;
+  if (!state.user || state.user.needs_email || state.user.needs_phone) return;
   if (state.phoneChange) { cancelPhoneChange(); pushNavEntry(); return; }
   goBack(true);
 });
@@ -300,6 +304,15 @@ function render() {
     app.classList.remove('no-anim');
     app.innerHTML = renderAuth();
     mountSocialButtons();
+    return;
+  }
+  // A new account first proves its email address (a mailed code), then its phone number.
+  if (state.user.needs_email) {
+    const fresh = state._renderedKey !== 'email';
+    state._renderedKey = 'email';
+    app.classList.toggle('no-anim', !fresh);
+    app.innerHTML = renderEmailStep();
+    mountEmailStep();
     return;
   }
   // First sign-in (or changing the number): the one-time phone step comes before anything else.
@@ -423,7 +436,7 @@ const DOCK_VIEWS = ['home', 'stores', 'store', 'game'];
 const CREATE_VIEWS = ['quiz', 'quizResult', 'builder'];
 function renderNav() {
   const bar = document.getElementById('bottomNav');
-  if (!state.user || state.user.needs_phone || state.phoneChange) { setHtml(bar, ''); bar.style.display = 'none'; return; }
+  if (!state.user || state.user.needs_email || state.user.needs_phone || state.phoneChange) { setHtml(bar, ''); bar.style.display = 'none'; return; }
   bar.style.display = '';
   bar.className = 'bottom-nav';
   const gameLive = state.gameSession && state.gameSession.status === 'live';
@@ -528,6 +541,9 @@ function inputIconField({ id, type, icon, placeholder, withToggle }) {
 }
 
 function renderAuth() {
+  // with Google on, accounts are made only through Google: the email form is only for signing in to an old account
+  const googleOnly = state.providers.emailSignup === false;
+  if (googleOnly) state.authMode = 'login';
   const isLogin = state.authMode === 'login';
   return `
   <div class="auth-shell">
@@ -549,10 +565,10 @@ function renderAuth() {
     <div class="auth-form-panel">
       ${hasSocial() ? renderSocialAuth() : ''}
       ${!hasSocial() || state.showEmailAuth ? `
-      <div class="auth-tabs">
+      ${googleOnly ? '' : `<div class="auth-tabs">
         <div class="auth-tab ${isLogin ? 'active' : ''}" onclick="switchAuthMode('login')">چوونەژوورەوە</div>
         <div class="auth-tab ${!isLogin ? 'active' : ''}" onclick="switchAuthMode('register')">هەژمارێکی نوێ</div>
-      </div>
+      </div>`}
       <div class="auth-fields">
         ${!isLogin ? inputIconField({ id: 'au-name', type: 'text', icon: 'user', placeholder: 'ناوی تەواو' }) : ''}
         ${inputIconField({ id: 'au-email', type: 'email', icon: 'mail', placeholder: 'ئیمەیل' })}
@@ -564,9 +580,9 @@ function renderAuth() {
           ${state.authLoading ? `<span class="spinner"></span> تکایە چاوەڕێبە...` : (isLogin ? 'چوونەژوورەوە' : 'دروستکردنی هەژمار')}
         </button>
       </div>
-      <div class="auth-switch">
+      ${googleOnly ? '' : `<div class="auth-switch">
         ${isLogin ? `هەژمارت نییە؟ <a onclick="switchAuthMode('register')">هەژمارێکی نوێ دروست بکە</a>` : `هەژمارت هەیە؟ <a onclick="switchAuthMode('login')">بچۆرەژوورەوە</a>`}
-      </div>` : ''}
+      </div>`}` : ''}
       <div class="auth-legal">بە بەردەوامبوون، ڕازی دەبیت بە <a href="/terms.html" target="_blank" rel="noopener">مەرجەکانی بەکارهێنان</a> و <a href="/privacy.html" target="_blank" rel="noopener">سیاسەتی تایبەتمەندی</a>.</div>
     </div>
   </div>`;
@@ -584,6 +600,7 @@ async function doRegister() {
   state.authLoading = true; state.authError = ''; render();
   try {
     const data = await api('/auth/register', { method: 'POST', body: { name, email, password, phone, address } });
+    if (data.emailCode && typeof noteEmailCodeSent === 'function') noteEmailCodeSent(data.emailCode);
     finishLogin(data);
   } catch (e) { state.authError = e.message; }
   state.authLoading = false; render();
@@ -628,6 +645,7 @@ function logout(expired = false) {
   state.wishlist = []; state.wishlistIds = new Set(); state.myCodes = [];
   state.adminOrders = []; state.adminUsers = [];
   localStorage.removeItem('diaribox_token');
+  if (state.emailStep) state.emailStep = { requested: false, sentTo: '', devCode: null, resendAt: 0, error: '', loading: false, info: '' };
   state.view = 'home';
   state.authMode = 'login';
   render();
@@ -1542,7 +1560,7 @@ function renderDeliveryTracker(o) {
 }
 
 /* ============ FEED (community posts) ============ */
-async function loadFeed() {
+async function loadFeed({ quiet = false } = {}) {
   try {
     const [feedData, statusData] = await Promise.all([
       api(state.feedTab === 'saved' ? '/posts/saved/mine' : '/posts'),
@@ -1550,11 +1568,11 @@ async function loadFeed() {
     ]);
     if (state.feedTab === 'saved') state.feedSavedPosts = feedData.posts;
     else {
-      state.feedPosts = feedData.posts; state.feedHasMore = !!feedData.hasMore; state.feedPostedToday = statusData.postedToday; state.feedLoaded = true;
+      state.feedPosts = feedData.posts; state.feedHasMore = !!feedData.hasMore; state.feedPostedToday = statusData.postedToday; state.feedLoaded = true; state.feedFresh = true;
       saveCache(FEED_CACHE, { posts: feedData.posts.slice(0, 10), hasMore: true });
     }
     if (state.view === 'feed' || state.view === 'home') render();
-  } catch (e) { toast(e.message, 'error'); }
+  } catch (e) { if (!quiet) toast(e.message, 'error'); }
 }
 async function loadMorePosts() {
   const last = state.feedPosts[state.feedPosts.length - 1];
@@ -3145,6 +3163,7 @@ function splashMessages() {
     setTimeout(() => splashText('ئامادەکردنی دیارییەکانت... 🎀'), 3500),
     setTimeout(() => splashText('کەمێکی تر... هەموو شتێک بۆ تۆ ئامادە دەکەین ✨'), 11000),
     setTimeout(() => splashText('سوپاس بۆ چاوەڕێکردنت، خەریکە تەواو دەبێت 💜'), 25000),
+    setTimeout(() => splashText('سێرڤەرەکە لە خەو هەڵدەستێت — تەنها کەمێکی تر 🙏'), 45000),
   ];
 }
 function showSplash() {
@@ -3169,14 +3188,47 @@ async function hideSplash() {
 /** Fresh account, catalog and (on the home page) posts. A waking server is given time; returns false if offline. */
 async function loadFreshData() {
   const t0 = Date.now();
+  // a sleeping free server can take a minute or more to wake (it first restores its data from backup)
   let ok = await bootstrap();
-  while (!ok && Date.now() - t0 < 45000) { await wait(2500); ok = await bootstrap(); }
+  while (!ok && Date.now() - t0 < 120000) { await wait(2500); ok = await bootstrap(); }
   if (!ok) return false;
+  const onHome = state.user && state.view === 'home';
+  state.feedFresh = false;
   await Promise.all([
-    state.user && state.view === 'home' ? Promise.race([loadFeed(), wait(20000)]) : null,
-    Promise.race([loadGameState(), wait(8000)]),
+    onHome ? Promise.race([loadFeedWithRetry(), wait(60000)]) : null,
+    Promise.race([loadGameState(), wait(10000)]),
   ]);
   return true;
+}
+/** The posts, tried again if the first try fails while the server is still waking. */
+async function loadFeedWithRetry() {
+  for (let i = 0; i < 4; i++) {
+    await loadFeed({ quiet: i < 3 });
+    if (state.feedLoaded && state.feedFresh) return;
+    await wait(2000);
+  }
+}
+/** Waits until the pictures on the first screen (posts, photos, logos) have arrived, so the page appears
+ *  complete instead of filling in. Pictures further down keep loading as usual. Gives up after maxMs. */
+function waitForVisibleImages(maxMs = 25000) {
+  const app = document.getElementById('app');
+  if (!app) return Promise.resolve();
+  const limit = window.innerHeight * 1.6;
+  const imgs = [...app.querySelectorAll('img')].filter(img => {
+    const r = img.getBoundingClientRect();
+    return r.top < limit && r.bottom > -50;
+  });
+  imgs.forEach(img => { if (img.loading === 'lazy') img.loading = 'eager'; });
+  const pending = imgs.filter(img => !(img.complete && img.naturalWidth));
+  if (!pending.length) return Promise.resolve();
+  return Promise.race([
+    Promise.all(pending.map(img => new Promise(res => {
+      if (img.complete) return res();
+      img.addEventListener('load', res, { once: true });
+      img.addEventListener('error', res, { once: true });
+    }))),
+    wait(maxMs),
+  ]);
 }
 
 (async function init() {
@@ -3199,6 +3251,7 @@ async function loadFreshData() {
   }
   state.booting = false;
   render();
+  await waitForVisibleImages();
   hideSplash();
   if (state.user) { startNotifPolling(); loadWishlist(); }
   handlePaymentReturn();
@@ -3211,13 +3264,13 @@ async function loadFreshData() {
   let hiddenAt = 0;
   document.addEventListener('visibilitychange', async () => {
     if (document.hidden) { hiddenAt = Date.now(); return; }
-    if (hiddenAt && Date.now() - hiddenAt > 10 * 60 * 1000 && !document.querySelector('.modal-bg') && !(state.user && (state.user.needs_phone || state.phoneChange))) {
+    if (hiddenAt && Date.now() - hiddenAt > 5 * 60 * 1000 && !document.querySelector('.modal-bg') && !(state.user && (state.user.needs_email || state.user.needs_phone || state.phoneChange))) {
       hiddenAt = 0;
-      let done = false;
-      const slow = setTimeout(() => { if (!done) showSplash(); }, 350);   // a quick refresh needs no splash
+      // the old page stays hidden behind the welcome screen until everything new is in
+      showSplash();
       await loadFreshData();
-      done = true; clearTimeout(slow);
       render();
+      await waitForVisibleImages();
       hideSplash();
       return;
     }

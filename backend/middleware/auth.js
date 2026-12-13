@@ -56,7 +56,11 @@ function requireAdmin(req, res, next) {
 /** Blocks creating orders/stores/posts until the account finished the phone step (see services/phoneVerify). */
 function requirePhone(req, res, next) {
   const { needsPhone } = require('../services/phoneVerify');
-  const u = db.prepare('SELECT phone, phone_verified_at FROM users WHERE id = ?').get(req.user.id);
+  const { needsEmail } = require('../services/emailVerify');
+  const u = db.prepare('SELECT email, email_verified_at, phone, phone_verified_at FROM users WHERE id = ?').get(req.user.id);
+  if (needsEmail(u)) {
+    return res.status(403).json({ error: 'email_required', message: 'تکایە سەرەتا ئیمەیلەکەت پشتڕاست بکەرەوە.' });
+  }
   if (needsPhone(u)) {
     return res.status(403).json({ error: 'phone_required', message: 'تکایە سەرەتا ژمارەی مۆبایلەکەت پشتڕاست بکەرەوە.' });
   }

@@ -32,9 +32,70 @@ function toHtml(subject, text) {
   </div></body></html>`;
 }
 
-async function sendMail(to, subject, text) {
+const brevoOn = () => !!(process.env.BREVO_API_KEY && process.env.MAIL_FROM);
+// The owner's own Gmail through a Google Apps Script web app (tools/gmail-mailer.gs): free, ~100 a day.
+const gmailScriptOn = () => !!(process.env.GMAIL_SCRIPT_URL && process.env.GMAIL_SCRIPT_SECRET);
+
+/** Mail can be sent. Render's free plan blocks SMTP, so the HTTP ways (Gmail script, Brevo) come first. */
+function mailConfigured() {
+  return gmailScriptOn() || brevoOn() || !!getTransporter();
+}
+
+async function sendGmailScript(to, subject, text, html) {
+  // Apps Script answers a POST with a redirect to the result; fetch follows it with a GET.
+  const r = await fetch(process.env.GMAIL_SCRIPT_URL, {
+    method: 'POST',
+    redirect: 'follow',
+    signal: AbortSignal.timeout(20000),
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify({ secret: process.env.GMAIL_SCRIPT_SECRET, to, subject, text, html, name: process.env.MAIL_FROM_NAME || 'دیاری بۆکس' }),
+  });
+  let data = null;
+  try { data = JSON.parse(await r.text()); } catch (e) { /* not JSON: wrong URL or not deployed for "Anyone" */ }
+  if (!r.ok || !data || !data.ok) throw new Error(`Gmail script ${r.status} ${(data && data.error) || 'unexpected answer (check the web app URL and that access is "Anyone")'}`);
+}
+
+async function sendBrevo(to, subject, text, html) {
+  const r = await fetch('https://api.brevo.com/v3/smtp/email', {
+    method: 'POST',
+    signal: AbortSignal.timeout(15000),
+    headers: { 'api-key': process.env.BREVO_API_KEY, 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify({
+      sender: { name: process.env.MAIL_FROM_NAME || 'دیاری بۆکس', email: process.env.MAIL_FROM },
+      to: [{ email: to }],
+      subject,
+      textContent: text,
+      htmlContent: html,
+    }),
+  });
+  if (!r.ok) {
+    let detail = '';
+    try { detail = JSON.stringify(await r.json()); } catch (e) { /* ignore */ }
+    throw new Error(`Brevo ${r.status} ${detail}`);
+  }
+}
+
+async function sendMail(to, subject, text, { html } = {}) {
   // Facebook accounts without an email get a placeholder address that must never be mailed.
   if (!to || String(to).endsWith('@no-email.diaribox.local')) return { sent: false, reason: 'no_email' };
+  if (gmailScriptOn()) {
+    try {
+      await sendGmailScript(to, subject, text, html || toHtml(subject, text));
+      return { sent: true };
+    } catch (e) {
+      console.error('[mailer] هەڵە لە ناردنی ئیمەیل (Gmail):', e.message);
+      if (!brevoOn()) return { sent: false, reason: e.message };
+    }
+  }
+  if (brevoOn()) {
+    try {
+      await sendBrevo(to, subject, text, html || toHtml(subject, text));
+      return { sent: true };
+    } catch (e) {
+      console.error('[mailer] هەڵە لە ناردنی ئیمەیل (Brevo):', e.message);
+      return { sent: false, reason: e.message };
+    }
+  }
   const t = getTransporter();
   if (!t) {
     console.log(`[mailer] SMTP نەڕێکخراوە — ئیمەیل نەنێردرا. (بابەت: ${subject})`);
@@ -46,7 +107,7 @@ async function sendMail(to, subject, text) {
       to,
       subject,
       text,
-      html: toHtml(subject, text),
+      html: html || toHtml(subject, text),
     });
     return { sent: true };
   } catch (e) {
@@ -55,4 +116,4 @@ async function sendMail(to, subject, text) {
   }
 }
 
-module.exports = { sendMail };
+module.exports = { sendMail, mailConfigured, escapeHtml };

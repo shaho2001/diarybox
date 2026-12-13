@@ -110,12 +110,110 @@ function renderSocialAuth() {
         ${state.socialLoading === 'facebook' ? '<span class="spinner"></span>' : FB_LOGO}<span>بەردەوامبوون بە Facebook</span>
       </button>` : ''}
     ${state.authError && !state.showEmailAuth ? `<div class="auth-error-banner">⚠️ ${escapeHtml(state.authError)}</div>` : ''}
-    <div class="social-note">🔒 دوای یەکەم چوونەژوورەوە، تەنها یەکجار ژمارەی مۆبایلەکەت بە WhatsApp پشتڕاست دەکەینەوە.</div>
+    <div class="social-note">🔒 Google ئیمەیلەکەت پشتڕاست دەکاتەوە، بۆیە کەس ناتوانێت بە ناوی تۆوە هەژمار دروست بکات. دوای یەکەم چوونەژوورەوە، تەنها یەکجار ژمارەی مۆبایلەکەت پشتڕاست دەکەینەوە.</div>
+    ${state.providers.emailSignup === false ? `
+    <div class="legacy-login">
+      <button type="button" class="link-btn" onclick="state.showEmailAuth=!state.showEmailAuth; state.authMode='login'; state.authError=''; render()">
+        ${state.showEmailAuth ? '▲ شاردنەوە' : 'هەژمارێکی کۆنت بە ئیمەیل و وشەی نهێنی هەیە؟ لێرەوە بچۆ ژوورەوە'}
+      </button>
+    </div>` : `
     <div class="or-line"><span>یان</span></div>
     <button type="button" class="link-btn email-toggle" onclick="state.showEmailAuth=!state.showEmailAuth; state.authError=''; render()">
       ${state.showEmailAuth ? '▲ شاردنەوەی ئیمەیل' : '✉️ بە ئیمەیل و وشەی نهێنی'}
-    </button>
+    </button>`}
   </div>`;
+}
+
+/* ---------- email step: the code mailed to the address proves it belongs to this person ---------- */
+state.emailStep = { requested: false, sentTo: '', devCode: null, resendAt: 0, error: '', loading: false, info: '' };
+/** The code was mailed at sign-up (register's response). */
+function noteEmailCodeSent(r) {
+  const st = state.emailStep;
+  st.requested = true;
+  if (r && r.error) { st.error = r.error; return; }
+  Object.assign(st, { sentTo: r.sentTo || '', devCode: r.devCode || null, resendAt: Date.now() + (r.resendAfter || 60) * 1000, error: '' });
+}
+function renderEmailStep() {
+  const st = state.emailStep;
+  const u = state.user || {};
+  const first = escapeHtml((u.name || '').split(' ')[0]);
+  return `
+  <div class="phone-gate">
+    <div class="phone-card">
+      <div class="phone-icon plain">✉️</div>
+      <h2>${first ? `${first}، ` : ''}ئیمەیلەکەت پشتڕاست بکەرەوە</h2>
+      <div class="sent-to">کۆدێکی ٦ ژمارەییمان نارد بۆ<br><b dir="ltr" class="num">${escapeHtml(st.sentTo || u.email || '')}</b></div>
+      ${st.devCode ? `<div class="dev-code">🧪 دۆخی تاقیکاری — کۆدەکە: <b class="num">${escapeHtml(st.devCode)}</b></div>` : ''}
+      <input type="text" id="em-code" class="otp-input num" dir="ltr" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="••••••"
+        oninput="this.value=this.value.replace(/[^0-9٠-٩۰-۹]/g,''); if(this.value.length===6) verifyEmailCode()">
+      ${st.error ? `<div class="auth-error-banner" style="margin-top:12px;">⚠️ ${escapeHtml(st.error)}</div>` : ''}
+      ${st.info ? `<div class="meta" style="margin-top:10px;">${escapeHtml(st.info)}</div>` : ''}
+      <button class="btn block" style="margin-top:14px;" ${st.loading ? 'disabled' : ''} onclick="verifyEmailCode()">
+        ${st.loading === 'verify' ? '<span class="spinner"></span> پشکنین...' : 'پشتڕاستکردنەوە'}
+      </button>
+      <div class="tg-note">ئیمەیلەکەت نەبینی؟ سەیری بەشی <b>Spam</b> یان <b>Promotions</b>یش بکە.</div>
+      <div class="otp-links">
+        <button type="button" class="link-btn" id="emailResendBtn" onclick="requestEmailCode(true)"></button>
+        <button type="button" class="link-btn muted" onclick="logout()">ئیمەیلی هەڵەم نووسیوە</button>
+      </div>
+    </div>
+  </div>`;
+}
+let emailResendTimer = null;
+function tickEmailResend() {
+  const btn = document.getElementById('emailResendBtn');
+  if (!btn) { clearInterval(emailResendTimer); emailResendTimer = null; return; }
+  const left = Math.ceil((state.emailStep.resendAt - Date.now()) / 1000);
+  btn.disabled = left > 0 || state.emailStep.loading === 'send';
+  btn.textContent = state.emailStep.loading === 'send' ? 'ناردن...' : left > 0 ? `ناردنەوەی کۆد (${left})` : 'ناردنەوەی کۆد';
+}
+function mountEmailStep() {
+  const st = state.emailStep;
+  // signed in on another visit: ask for a code once (a recent one is still valid if it is too soon)
+  if (!st.requested) { st.requested = true; requestEmailCode(false); }
+  tickEmailResend();
+  if (!emailResendTimer) emailResendTimer = setInterval(tickEmailResend, 1000);
+  const c = document.getElementById('em-code'); if (c && !st.loading && document.activeElement !== c) c.focus();
+}
+async function requestEmailCode(byUser) {
+  const st = state.emailStep;
+  if (st.loading) return;
+  st.loading = 'send'; st.error = ''; st.info = ''; render();
+  try {
+    const r = await api('/auth/email/send', { method: 'POST' });
+    Object.assign(st, { sentTo: r.sentTo, devCode: r.devCode || null, resendAt: Date.now() + (r.resendAfter || 60) * 1000 });
+    if (byUser) toast('کۆدێکی نوێ نێردرا ✉️');
+  } catch (e) {
+    if (e.data && e.data.retryAfter) { st.resendAt = Date.now() + e.data.retryAfter * 1000; if (!byUser) st.info = 'کۆدێک پێشتر نێردراوە — سەیری ئیمەیلەکەت بکە.'; else st.error = e.message; }
+    else if (e.data && e.data.error === 'already_verified') { await refreshMe(); }
+    else st.error = e.message;
+  }
+  st.loading = false;
+  render();
+}
+async function refreshMe() {
+  try { state.user = (await api('/auth/me')).user; } catch (e) { /* ignore */ }
+}
+async function verifyEmailCode() {
+  const st = state.emailStep;
+  const el = document.getElementById('em-code');
+  const code = el ? el.value.trim() : '';
+  if (code.length !== 6) { st.error = 'کۆدەکە ٦ ژمارەیە.'; render(); return; }
+  if (st.loading) return;
+  st.loading = 'verify'; st.error = ''; render();
+  try {
+    const r = await api('/auth/email/verify', { method: 'POST', body: { code } });
+    state.user = r.user;
+    state.emailStep = { requested: false, sentTo: '', devCode: null, resendAt: 0, error: '', loading: false, info: '' };
+    toast('✅ ئیمەیلەکەت پشتڕاستکرایەوە', 'success');
+    state.view = 'home';
+    render();
+    if (typeof loadFeed === 'function') loadFeed();
+  } catch (e) {
+    st.loading = false; st.error = e.message;
+    const i = document.getElementById('em-code'); if (i) i.value = '';
+    render();
+  }
 }
 
 /* ---------- phone step (shown once, right after the first sign-in) ---------- */

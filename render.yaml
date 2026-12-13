@@ -42,6 +42,15 @@ services:
         sync: false
       - key: TELEGRAM_BOT_TOKEN
         sync: false
+      # Email — the free plan blocks SMTP. Your Gmail via tools/gmail-mailer.gs, or Brevo:
+      - key: GMAIL_SCRIPT_URL
+        sync: false
+      - key: GMAIL_SCRIPT_SECRET
+        sync: false
+      - key: BREVO_API_KEY
+        sync: false
+      - key: MAIL_FROM
+        sync: false
       # Backups to S3-compatible storage (keeps all data on the free plan)
       - key: BACKUP_S3_ENDPOINT
         sync: false
