@@ -168,13 +168,13 @@ function renderStorePage() {
   const s = sp.store;
   const code = sponsorCodeFor(s.id);
   return `
-  <button class="btn ghost small" onclick="setView('stores')" style="margin-bottom:14px;">→ هەموو فرۆشگاکان</button>
   <div class="store-hero">
     ${storeLogo(s, 76)}
     <div style="min-width:0; position:relative; z-index:1;">
       <h1>${escapeHtml(s.name)}</h1>
       ${s.city ? `<div class="meta">📍 ${escapeHtml(s.city)}</div>` : ''}
       ${s.description ? `<p>${escapeHtml(s.description)}</p>` : ''}
+      ${s.owner ? `<div class="store-owner"><span class="meta">خاوەن:</span> ${personChip(s.owner.id, s.owner.name, s.owner.avatar_path, 24)}</div>` : ''}
     </div>
   </div>
   ${code ? `<div class="sponsor-banner static">🎉 <div><b>داشکاندنی ${Number(code.percent)}٪ی یاریەکەت لێرە کاردەکات!</b><div class="meta">کاڵا لێرە هەڵبژێرە، لە کاتی ناردنی داواکاری داشکاندنەکە خۆکار جێبەجێ دەکرێت.</div></div></div>` : ''}
@@ -262,7 +262,7 @@ function storeFormFields(s) {
   return `
     <div class="form-grid" style="grid-template-columns:1fr 1fr;">
       <div><label class="field" for="st-name">ناوی فرۆشگا *</label><input type="text" id="st-name" maxlength="60" value="${escapeHtml(s.name || '')}"></div>
-      <div><label class="field" for="st-phone">ژمارەی مۆبایل *</label><input type="tel" id="st-phone" maxlength="30" value="${escapeHtml(s.phone || '')}"></div>
+      <div><label class="field" for="st-phone">ژمارەی مۆبایل *</label><input type="tel" id="st-phone" dir="ltr" inputmode="tel" maxlength="20" placeholder="0750 123 4567" value="${escapeHtml(typeof prettyPhone === 'function' ? prettyPhone(s.phone || '') : (s.phone || ''))}"></div>
       <div><label class="field" for="st-city">شار</label><input type="text" id="st-city" maxlength="60" value="${escapeHtml(s.city || '')}"></div>
       <div><label class="field" for="st-address">ناونیشان</label><input type="text" id="st-address" maxlength="200" value="${escapeHtml(s.address || '')}"></div>
     </div>
@@ -527,7 +527,7 @@ function renderAdminStores() {
           ${storeLogo(s, 52)}
           <div style="min-width:0;">
             <b>${escapeHtml(s.name)}</b> <span class="badge ${STATUS_CLS[s.status]}">${STORE_STATUS[s.status]}</span>
-            <div class="meta">👤 ${escapeHtml(s.owner_name)} · ${escapeHtml(s.owner_email)} · 📞 ${escapeHtml(s.phone || '')}</div>
+            <div class="meta">${personChip(s.owner_id, s.owner_name, s.owner_avatar, 20)} · ${escapeHtml(s.owner_email)} · 📞 ${escapeHtml(s.phone || '')}</div>
             <div class="meta">${s.city ? `📍 ${escapeHtml(s.city)} ${escapeHtml(s.address || '')} · ` : ''}📦 ${Number(s.product_count)} کاڵا${s.pending_products ? ` (${Number(s.pending_products)} چاوەڕوان)` : ''} · ${fmtDate(s.created_at)}</div>
             ${s.description ? `<div class="meta" style="white-space:pre-line;">📝 ${escapeHtml(s.description)}</div>` : ''}
             ${s.review_note ? `<div class="meta">هۆکار: ${escapeHtml(s.review_note)}</div>` : ''}

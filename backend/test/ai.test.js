@@ -37,7 +37,7 @@ before(async () => {
   server = app.listen(0);
   await new Promise(r => server.once('listening', r));
   base = `http://127.0.0.1:${server.address().port}/api`;
-  token = (await call('POST', '/auth/register', { body: { name: 'Ari', email: 'ari@test.local', password: 'password123', phone: '0750' } })).data.token;
+  token = (await call('POST', '/auth/register', { body: { name: 'Ari', email: 'ari@test.local', password: 'password123', phone: '0750 123 4567' } })).data.token;
   items = (await call('GET', '/catalog/items')).data.items;
 });
 after(() => { server.close(); db.close(); fs.rmSync(tmp, { recursive: true, force: true }); });

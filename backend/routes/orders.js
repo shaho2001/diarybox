@@ -12,6 +12,7 @@ const { notify, notifyAllAdmins } = require('../utils/notify');
 const { str, int, bool, jsonArray } = require('../utils/validate');
 const { QUIZ_SIZES, quizPrice, applyDiscount } = require('../services/pricing');
 const { visibleProductsByIds, storeSummary } = require('../services/marketplace');
+const { normalizePhone, canUseOffers, OFFERS_NEED_VERIFIED_MSG } = require('../services/phoneVerify');
 
 const router = express.Router();
 const upload = imageUpload({ maxMb: 5 });
@@ -202,6 +203,16 @@ router.post(
     if (forOther && !recipientName) {
       return res.status(400).json({ error: 'missing_recipient', message: 'تکایە ناوی وەرگر بنووسە.' });
     }
+    const rawRecipientPhone = forOther ? str(body.recipientPhone, 30) : null;
+    const recipientPhone = rawRecipientPhone ? normalizePhone(rawRecipientPhone) : null;
+    if (rawRecipientPhone && !recipientPhone) {
+      return res.status(400).json({ error: 'invalid_phone', message: 'ژمارەی مۆبایلی وەرگر دەبێت ژمارەی عێراق بێت (+964). نموونە: 0750 123 4567' });
+    }
+
+    // Offers (game discount codes) are only for accounts with a verified phone number.
+    if (body.discountCode && !canUseOffers(db.prepare('SELECT phone, phone_verified_at FROM users WHERE id = ?').get(req.user.id))) {
+      return res.status(403).json({ error: 'phone_unverified', message: OFFERS_NEED_VERIFIED_MSG });
+    }
 
     // Game discount codes: a store-sponsored code only discounts that store's products.
     let discount = null; // { code, percent, sponsorStoreId, amount }
@@ -246,7 +257,7 @@ router.post(
           id, req.user.id, type, title, details, imagePath, finalPrice, discount ? basePrice : null,
           discount ? discount.code.code : null, discount ? discount.amount : null, discount ? discount.sponsorStoreId : null,
           itemsSnapshot, forOther ? 1 : 0, recipientName,
-          forOther ? str(body.recipientPhone, 30) : null, forOther ? str(body.recipientAddress, 300) : null
+          recipientPhone, forOther ? str(body.recipientAddress, 300) : null
         );
         const ins = db.prepare('INSERT INTO order_store_items (id, order_id, store_id, product_id, name, price, sponsored) VALUES (?,?,?,?,?,?,?)');
         for (const p of storeProducts) {
@@ -290,7 +301,7 @@ router.get('/', requireAuth, requireAdmin, (req, res) => {
     params.push(like, like, like, like, like);
   }
   const rows = db.prepare(
-    `SELECT o.*, u.name as owner_name, u.email as owner_email, u.phone as owner_phone, (u.phone_verified_at IS NOT NULL) as owner_phone_verified, u.address as owner_address
+    `SELECT o.*, u.name as owner_name, u.avatar_path as owner_avatar, u.email as owner_email, u.phone as owner_phone, (u.phone_verified_at IS NOT NULL) as owner_phone_verified, u.address as owner_address
      FROM orders o JOIN users u ON u.id = o.user_id
      ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
      ORDER BY o.created_at DESC, o.rowid DESC LIMIT 500`

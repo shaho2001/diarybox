@@ -44,7 +44,7 @@ async function call(method, p, { token, body } = {}) {
   return { status: res.status, data };
 }
 async function reg(name, email) {
-  return (await call('POST', '/auth/register', { body: { name, email, password: 'password123', phone: '0750' } })).data;
+  return (await call('POST', '/auth/register', { body: { name, email, password: 'password123', phone: '0750 123 4567' } })).data;
 }
 
 let store, productA, productB, store2, product2;
@@ -53,11 +53,11 @@ test('opening a store requires accepting the sponsorship terms and admin approva
   const terms = await call('GET', '/stores/terms');
   assert.equal(typeof terms.data.discountPercent, 'number');
 
-  let r = await call('POST', '/stores', { token: seller.token, body: { name: 'گوڵفرۆشی ئاسۆ', phone: '0750' } });
+  let r = await call('POST', '/stores', { token: seller.token, body: { name: 'گوڵفرۆشی ئاسۆ', phone: '0750 123 4567' } });
   assert.equal(r.status, 400);
   assert.equal(r.data.error, 'terms_required');
 
-  r = await call('POST', '/stores', { token: seller.token, body: { name: 'گوڵفرۆشی ئاسۆ', phone: '0750', city: 'هەولێر', agreeSponsor: true } });
+  r = await call('POST', '/stores', { token: seller.token, body: { name: 'گوڵفرۆشی ئاسۆ', phone: '0750 123 4567', city: 'هەولێر', agreeSponsor: true } });
   assert.equal(r.status, 201);
   store = r.data.store;
   assert.equal(store.status, 'pending');
@@ -143,7 +143,7 @@ test('a box can mix Diari Box items and store products; price is computed on the
 
 test('a store-sponsored game code only discounts that store\'s products', async () => {
   // second store, approved, with one product
-  store2 = (await call('POST', '/stores', { token: seller2.token, body: { name: 'شیرینی ڕۆژ', phone: '0751', agreeSponsor: 'true' } })).data.store;
+  store2 = (await call('POST', '/stores', { token: seller2.token, body: { name: 'شیرینی ڕۆژ', phone: '0751 123 4567', agreeSponsor: 'true' } })).data.store;
   product2 = (await call('POST', '/stores/mine/products', { token: seller2.token, body: { name: 'کێک', price: 15000 } })).data.product;
   await call('PATCH', `/stores/admin/${store2.id}/status`, { token: admin.token, body: { status: 'approved' } });
   await call('PATCH', `/stores/admin/products/${product2.id}/status`, { token: admin.token, body: { status: 'approved' } });
@@ -211,12 +211,32 @@ test('a suspended store disappears, and its sponsored code then covers the whole
 });
 
 test('editing an approved store\'s public details sends it back to review', async () => {
-  const r = await call('PUT', '/stores/mine', { token: seller2.token, body: { name: 'شیرینی ڕۆژی نوێ', phone: '0751' } });
+  const r = await call('PUT', '/stores/mine', { token: seller2.token, body: { name: 'شیرینی ڕۆژی نوێ', phone: '0751 123 4567' } });
   assert.equal(r.data.reReview, true);
   assert.equal(r.data.store.status, 'pending');
   assert.equal((await call('GET', `/stores/${store2.id}`)).status, 404);
   const phoneOnly = await call('PATCH', `/stores/admin/${store2.id}/status`, { token: admin.token, body: { status: 'approved' } });
   assert.equal(phoneOnly.data.store.status, 'approved');
-  const r2 = await call('PUT', '/stores/mine', { token: seller2.token, body: { name: 'شیرینی ڕۆژی نوێ', phone: '0770' } });
+  const r2 = await call('PUT', '/stores/mine', { token: seller2.token, body: { name: 'شیرینی ڕۆژی نوێ', phone: '0770 123 4567' } });
   assert.equal(r2.data.reReview, false, 'changing only the phone keeps it live');
+});
+
+test('a store page shows its owner; only admins can open a member profile', async () => {
+  const list = (await call('GET', '/stores')).data.stores;
+  const s = list.find(x => x.id === store.id) || list[0];
+  assert.ok(s && s.owner && s.owner.name, 'owner name on the public store');
+  assert.equal(s.owner.email, undefined, 'no private details in public');
+  const page = (await call('GET', `/stores/${s.id}`)).data.store;
+  assert.ok(page.owner.id && 'avatar_path' in page.owner);
+
+  // customers and store owners can't read profiles
+  assert.equal((await call('GET', `/admin/users/${page.owner.id}`, { token: cust.token })).status, 403);
+  assert.equal((await call('GET', `/admin/users/${page.owner.id}`)).status, 401);
+  // an admin sees the full profile, the store and posts
+  const prof = await call('GET', `/admin/users/${page.owner.id}`, { token: admin.token });
+  assert.equal(prof.status, 200);
+  assert.ok(prof.data.user.email);
+  assert.equal(prof.data.store.id, s.id);
+  assert.equal(typeof prof.data.postCount, 'number');
+  assert.ok(Array.isArray(prof.data.posts));
 });

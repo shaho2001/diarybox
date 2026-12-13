@@ -176,3 +176,51 @@ test('without Telegram the typed number waits for an admin, who approves or reje
   // nothing left to approve
   assert.equal((await call('POST', `/admin/phones/${b.user.id}/approve`, { token: admin.token })).status, 404);
 });
+
+test('temporary and misspelt emails can not register; only Iraqi mobile numbers are accepted', async () => {
+  const bad = async (email, phone) => (await call('POST', '/auth/register', { body: { name: 'X', email, password: 'password123', ...(phone ? { phone } : {}) } }));
+  let r = await bad('someone@mailinator.com');
+  assert.equal(r.status, 400); assert.match(r.data.message, /temp mail/);
+  r = await bad('someone@10minutemail.com');
+  assert.equal(r.status, 400);
+  r = await bad('someone@gmial.com');
+  assert.equal(r.status, 400); assert.match(r.data.message, /gmail\.com/);
+  // non-Iraqi or non-mobile numbers
+  for (const phone of ['+44 7700 900123', '+1 202 555 0143', '0660 123 4567', '066 123 4567', '0750 123 456']) {
+    r = await bad(`p${Math.random()}@example-real.org`, phone);
+    assert.equal(r.status, 400, phone); assert.equal(r.data.error, 'invalid_phone', phone);
+  }
+  const ok = await bad('real.person@example-real.org', '0770 123 4567');
+  assert.equal(ok.status, 201, JSON.stringify(ok.data));
+  assert.equal(ok.data.user.phone, '+9647701234567');
+  const a = await reg('Iraqi', 'iraqi@test.local');
+  assert.equal((await call('POST', '/auth/phone/telegram', { token: a.token, body: { phone: '+44 7700 900123' } })).data.error, 'invalid_phone');
+  assert.equal((await call('POST', '/auth/phone/start', { token: a.token, body: { phone: '+90 532 123 4567' } })).data.error, 'invalid_phone');
+});
+
+test('offers (daily game, discount codes) need a verified phone', async () => {
+  const a = await reg('Bawan', 'bawan@test.local');
+  await call('POST', '/auth/phone/start', { token: a.token, body: { phone: '0750 321 6547' } }); // waits for an admin
+  let me = (await call('GET', '/auth/me', { token: a.token })).data.user;
+  assert.equal(me.can_use_offers, false);
+  let r = await call('POST', '/game/join', { token: a.token });
+  assert.equal(r.status, 403); assert.equal(r.data.error, 'phone_unverified');
+  r = await call('POST', '/game/answer', { token: a.token, body: { optionIdx: 0 } });
+  assert.equal(r.data.error, 'phone_unverified');
+  // a discount code can't be used either
+  db.prepare("INSERT INTO game_sessions (id, status, scheduled_at) VALUES ('s-test', 'finished', datetime('now'))").run();
+  db.prepare("INSERT INTO game_discount_codes (id, session_id, code, user_id, percent, used) VALUES ('c1', 's-test', 'WIN-TEST', ?, 50, 0)").run(a.user.id);
+  r = await call('POST', '/orders', { token: a.token, body: { type: 'custom', details: 'گوڵ', discountCode: 'WIN-TEST' } });
+  assert.equal(r.status, 403); assert.equal(r.data.error, 'phone_unverified');
+  assert.equal(db.prepare("SELECT used FROM game_discount_codes WHERE code = 'WIN-TEST'").get().used, 0);
+  // once verified (here: approved by the admin) the offers open up
+  const admin = (await call('POST', '/auth/login', { body: { email: 'owner@test.local', password: 'password123' } })).data;
+  assert.equal((await call('POST', `/admin/phones/${a.user.id}/approve`, { token: admin.token })).status, 200);
+  me = (await call('GET', '/auth/me', { token: a.token })).data.user;
+  assert.equal(me.can_use_offers, true);
+  r = await call('POST', '/game/join', { token: a.token });
+  assert.notEqual(r.data && r.data.error, 'phone_unverified');
+  r = await call('POST', '/orders', { token: a.token, body: { type: 'custom', details: 'گوڵ', discountCode: 'WIN-TEST' } });
+  assert.equal(r.status, 201, JSON.stringify(r.data));
+  assert.equal(db.prepare("SELECT used FROM game_discount_codes WHERE code = 'WIN-TEST'").get().used, 1);
+});

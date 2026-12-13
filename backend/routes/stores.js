@@ -10,6 +10,8 @@ const { imageUpload, removeUpload } = require('../middleware/upload');
 const { notify, notifyAllAdmins } = require('../utils/notify');
 const { str, int, bool } = require('../utils/validate');
 const { visibleProductsByIds, visibleProductsOfStore } = require('../services/marketplace');
+const { normalizePhone } = require('../services/phoneVerify');
+const STORE_PHONE_MSG = 'ژمارەی مۆبایلی فرۆشگا پێویستە و دەبێت ژمارەی عێراق بێت (+964). نموونە: 0750 123 4567';
 
 const router = express.Router();
 const logoUpload = imageUpload({ prefix: 'store-', maxMb: 3 });
@@ -35,9 +37,13 @@ function discardUpload(req) {
   if (req.file) removeUpload(`/uploads/${req.file.filename}`);
 }
 function publicStore(s, extra = {}) {
+  // who runs the store: name and photo are shown on the store page (only admins can open the profile)
+  const o = s.owner_id ? db.prepare('SELECT id, name, avatar_path FROM users WHERE id = ?').get(s.owner_id) : null;
   return {
     id: s.id, name: s.name, description: s.description, phone: s.phone, city: s.city, address: s.address,
-    logo_path: s.logo_path, created_at: s.created_at, ...extra,
+    logo_path: s.logo_path, created_at: s.created_at,
+    owner: o ? { id: o.id, name: o.name, avatar_path: o.avatar_path || null } : null,
+    ...extra,
   };
 }
 
@@ -45,7 +51,7 @@ function readStoreBody(body) {
   return {
     name: str(body.name, 60),
     description: str(body.description, 500),
-    phone: str(body.phone, 30),
+    phone: normalizePhone(str(body.phone, 30) || ''),   // Iraqi mobiles only
     city: str(body.city, 60),
     address: str(body.address, 200),
   };
@@ -110,7 +116,7 @@ router.post('/', requireAuth, requirePhone, rateLimit({ name: 'store-apply', win
   }
   const s = readStoreBody(body);
   if (!s.name || s.name.length < 2) { discardUpload(req); return res.status(400).json({ error: 'invalid_name', message: 'ناوی فرۆشگا پێویستە (لانیکەم ٢ پیت).' }); }
-  if (!s.phone) { discardUpload(req); return res.status(400).json({ error: 'invalid_phone', message: 'ژمارەی مۆبایلی فرۆشگا پێویستە.' }); }
+  if (!s.phone) { discardUpload(req); return res.status(400).json({ error: 'invalid_phone', message: STORE_PHONE_MSG }); }
 
   const id = uuid();
   db.prepare(
@@ -128,7 +134,7 @@ router.put('/mine', requireAuth, logoUpload.single('logo'), (req, res) => {
   if (store.status === 'suspended') { discardUpload(req); return res.status(403).json({ error: 'suspended', message: 'فرۆشگاکەت ڕاگیراوە؛ پەیوەندی بە بەڕێوەبەرەوە بکە.' }); }
   const s = readStoreBody(req.body || {});
   if (!s.name || s.name.length < 2) { discardUpload(req); return res.status(400).json({ error: 'invalid_name', message: 'ناوی فرۆشگا پێویستە (لانیکەم ٢ پیت).' }); }
-  if (!s.phone) { discardUpload(req); return res.status(400).json({ error: 'invalid_phone', message: 'ژمارەی مۆبایلی فرۆشگا پێویستە.' }); }
+  if (!s.phone) { discardUpload(req); return res.status(400).json({ error: 'invalid_phone', message: STORE_PHONE_MSG }); }
   const newLogo = uploadedPath(req);
   const visibleChange = s.name !== store.name || (s.description || null) !== (store.description || null) || !!newLogo;
   const needsReview = store.status === 'rejected' || (store.status === 'approved' && visibleChange);
@@ -255,7 +261,7 @@ router.get('/mine/orders', requireAuth, (req, res) => {
 // GET /api/stores/admin/all — every store + product counts, and all products waiting for review
 router.get('/admin/all', requireAuth, requireAdmin, (req, res) => {
   const stores = db.prepare(
-    `SELECT s.*, u.name AS owner_name, u.email AS owner_email, u.phone AS owner_phone,
+    `SELECT s.*, u.name AS owner_name, u.email AS owner_email, u.phone AS owner_phone, u.avatar_path AS owner_avatar,
        (SELECT COUNT(*) FROM store_products p WHERE p.store_id = s.id) AS product_count,
        (SELECT COUNT(*) FROM store_products p WHERE p.store_id = s.id AND p.status = 'pending') AS pending_products
      FROM stores s JOIN users u ON u.id = s.owner_id

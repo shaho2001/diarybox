@@ -99,7 +99,7 @@ async function handleUpdate(update) {
     const { normalizePhone } = require('./phoneVerify');
     const digits = String(msg.contact.phone_number || '').replace(/\D/g, '');
     const phone = normalizePhone('+' + digits);
-    if (!phone) return reply(chatId, '⚠️ ئەم ژمارەیە ناناسرێتەوە. تکایە پەیوەندی بە دیاری بۆکسەوە بکە.', { reply_markup: { remove_keyboard: true } });
+    if (!phone) return reply(chatId, '⚠️ تەنها ژمارەی مۆبایلی عێراق (+964) قبووڵ دەکرێت. ژمارەی ئەکاونتی Telegramـەکەت عێراقی نییە — تکایە لە ماڵپەڕەکەوە داوای پەسەندکردن لە ئەدمین بکە.', { reply_markup: { remove_keyboard: true } });
 
     if (phone !== link.phone) {
       // the Telegram account has another number than the one typed on the site: verify nothing

@@ -136,14 +136,24 @@ router.get('/orders.csv', (req, res) => {
 /* ============================== USERS ============================== */
 // GET /api/admin/users/:id  (detail: profile + their orders + wishlist)
 router.get('/users/:id', (req, res) => {
-  const user = db.prepare('SELECT id, name, email, phone, address, role, blocked, avatar_path, created_at FROM users WHERE id = ?').get(req.params.id);
-  if (!user) return res.status(404).json({ error: 'not_found' });
+  const user = db.prepare(
+    `SELECT id, name, email, phone, address, role, blocked, avatar_path, created_at, google_id IS NOT NULL AS google,
+            phone_verified_at IS NOT NULL AS phone_verified, (phone_review_at IS NOT NULL AND phone_verified_at IS NULL) AS phone_pending
+     FROM users WHERE id = ?`
+  ).get(req.params.id);
+  if (!user) return res.status(404).json({ error: 'not_found', message: 'ئەم بەکارهێنەرە نەماوە.' });
+  if (user.email && user.email.endsWith('@no-email.diaribox.local')) user.email = null;
+  const store = db.prepare('SELECT id, name, logo_path, status, city, created_at FROM stores WHERE owner_id = ?').get(user.id) || null;
+  const postCount = count('SELECT COUNT(*) c FROM posts WHERE user_id = ?', user.id);
+  const posts = db.prepare('SELECT id, text, image_path, created_at FROM posts WHERE user_id = ? ORDER BY rowid DESC LIMIT 5').all(user.id);
+  const commentCount = count('SELECT COUNT(*) c FROM post_comments WHERE user_id = ?', user.id);
+  const gamesWon = count('SELECT COUNT(*) c FROM game_sessions WHERE winner_user_id = ?', user.id);
   const orders = db.prepare('SELECT * FROM orders WHERE user_id = ? ORDER BY created_at DESC, rowid DESC').all(user.id);
   const wishlist = db.prepare(
     `SELECT w.id as wishlist_id, w.created_at as saved_at, t.* FROM wishlist w
      JOIN templates t ON t.id = w.template_id WHERE w.user_id = ? ORDER BY w.created_at DESC`
   ).all(user.id);
-  res.json({ user, orders, wishlist });
+  res.json({ user, orders, wishlist, store, posts, postCount, commentCount, gamesWon });
 });
 
 // PATCH /api/admin/users/:id/block  { blocked: true|false }

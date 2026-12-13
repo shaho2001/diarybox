@@ -101,7 +101,7 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR
 test('accounts, posts and images survive a restart on an empty disk', async () => {
   const a = boot('first');
   assert.ok(await a.ready, a.log());
-  const reg = await json(`${a.base}/auth/register`, { method: 'POST', body: JSON.stringify({ name: 'Lana', email: 'lana@test.local', password: 'password123', phone: '0750' }) });
+  const reg = await json(`${a.base}/auth/register`, { method: 'POST', body: JSON.stringify({ name: 'Lana', email: 'lana@test.local', password: 'password123', phone: '0750 123 4567' }) });
   assert.equal(reg.status, 201, JSON.stringify(reg.data));
   const auth = { Authorization: `Bearer ${reg.data.token}` };
   // an avatar image

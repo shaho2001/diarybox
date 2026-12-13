@@ -1,6 +1,7 @@
 const express = require('express');
 const { randomUUID: uuid } = require('crypto');
 const db = require('../db/db');
+const { canUseOffers, OFFERS_NEED_VERIFIED_MSG } = require('../services/phoneVerify');
 const { storeSummary } = require('../services/marketplace');
 const { requireAuth, optionalAuth } = require('../middleware/auth');
 const { fromDbUtc, toDbUtc } = require('../utils/time');
@@ -92,8 +93,15 @@ router.get('/current', optionalAuth, (req, res) => {
   res.json({ session: out, server_time: new Date().toISOString() });
 });
 
+/** The daily game is an offer: only accounts with a verified phone may play (one person, one account). */
+function requireVerifiedPhone(req, res, next) {
+  const u = db.prepare('SELECT phone, phone_verified_at FROM users WHERE id = ?').get(req.user.id);
+  if (!canUseOffers(u)) return res.status(403).json({ error: 'phone_unverified', message: OFFERS_NEED_VERIFIED_MSG });
+  next();
+}
+
 // POST /api/game/join
-router.post('/join', requireAuth, (req, res) => {
+router.post('/join', requireAuth, requireVerifiedPhone, (req, res) => {
   const session = pickActiveSession();
   if (!session) return res.status(404).json({ error: 'no_session', message: 'هیچ یاریەکی چالاک یان خشتەکراو نییە.' });
   const canJoin = session.status === 'scheduled' || (session.status === 'live' && session.current_question_idx === 0);
@@ -105,7 +113,7 @@ router.post('/join', requireAuth, (req, res) => {
 });
 
 // POST /api/game/answer  { optionIdx }
-router.post('/answer', requireAuth, (req, res) => {
+router.post('/answer', requireAuth, requireVerifiedPhone, (req, res) => {
   const session = db.prepare("SELECT * FROM game_sessions WHERE status = 'live' ORDER BY started_at DESC LIMIT 1").get();
   if (!session) return res.status(400).json({ error: 'not_live', message: 'یاریەکە ئێستا کارا نییە.' });
   const participant = db.prepare('SELECT * FROM game_participants WHERE session_id = ? AND user_id = ?').get(session.id, req.user.id);

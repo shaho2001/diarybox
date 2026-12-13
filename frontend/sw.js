@@ -3,10 +3,10 @@
  *   right away; the cached copy is only used when the phone is offline.
  * - API calls and uploads are never cached (prices, orders and payments must be live).
  * Bump VERSION when the list of shell files changes. */
-const VERSION = 'v14';
+const VERSION = 'v20';
 const SHELL_CACHE = `diaribox-shell-${VERSION}`;
 const FONT_CACHE = 'diaribox-fonts';
-const SHELL = ['/', '/index.html', '/app.js', '/stores.js', '/auth.js', '/styles.css', '/config.js', '/manifest.webmanifest',
+const SHELL = ['/', '/index.html', '/app.js', '/btnicons.js', '/stores.js', '/auth.js', '/styles.css', '/config.js', '/manifest.webmanifest',
   '/icons/icon-192.png', '/icons/icon-512.png', '/icons/apple-touch-icon.png'];
 
 self.addEventListener('install', event => {

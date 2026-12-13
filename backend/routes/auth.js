@@ -9,10 +9,11 @@ const { JWT_SECRET, ADMIN_EMAIL, UPLOADS_DIR } = require('../config');
 const social = require('../services/socialAuth');
 const phoneVerify = require('../services/phoneVerify');
 const telegramVerify = require('../services/telegramVerify');
+const { emailProblem } = require('../services/emailCheck');
 const { requireAuth } = require('../middleware/auth');
 const { rateLimit } = require('../middleware/rateLimit');
 const { imageUpload, removeUpload } = require('../middleware/upload');
-const { str, isEmail } = require('../utils/validate');
+const { str } = require('../utils/validate');
 const wrap = require('../utils/asyncHandler');
 
 const router = express.Router();
@@ -45,6 +46,7 @@ function publicUser(u) {
     role: u.role, avatar_path: u.avatar_path || null, created_at: u.created_at,
     phone_verified: !!u.phone_verified_at,
     phone_pending: !u.phone_verified_at && !!u.phone_review_at,   // waiting for an admin to approve it
+    can_use_offers: phoneVerify.canUseOffers(u),                  // the daily game and discount codes
     needs_phone: phoneVerify.needsPhone(u),
     has_password: u.password_hash !== NO_PASSWORD,
     linked: { google: !!u.google_id, facebook: !!u.facebook_id },
@@ -65,14 +67,19 @@ router.post('/register', registerLimiter, wrap(async (req, res) => {
   const name = str(body.name, 80);
   const email = str(body.email, 254, '').toLowerCase();
   const password = typeof body.password === 'string' ? body.password : '';
-  const phone = str(body.phone, 30);
+  const rawPhone = str(body.phone, 30);
+  const phone = rawPhone ? phoneVerify.normalizePhone(rawPhone) : null;
   const address = str(body.address, 300);
 
   if (!name || !email || !password) {
     return res.status(400).json({ error: 'missing_fields', message: 'ناو، ئیمەیل و وشەی نهێنی پێویستن.' });
   }
-  if (!isEmail(email)) {
-    return res.status(400).json({ error: 'invalid_email', message: 'ئیمەیلەکە دروست نییە.' });
+  const emailIssue = await emailProblem(email);
+  if (emailIssue) {
+    return res.status(400).json({ error: 'invalid_email', message: emailIssue });
+  }
+  if (rawPhone && !phone) {
+    return res.status(400).json({ error: 'invalid_phone', message: phoneVerify.INVALID_PHONE_MSG });
   }
   if (password.length < MIN_PASSWORD || password.length > 128) {
     return res.status(400).json({ error: 'weak_password', message: `وشەی نهێنی پێویستە لانیکەم ${MIN_PASSWORD} پیت بێت.` });
@@ -247,7 +254,7 @@ const telegramLimiter = rateLimit({ name: 'phone-telegram', windowMs: 60 * 60 * 
 router.post('/phone/telegram', requireAuth, telegramLimiter, wrap(async (req, res) => {
   if (phoneVerify.mode() !== 'telegram') return res.status(400).json({ error: 'telegram_off', message: 'پشتڕاستکردنەوە بە Telegram چالاک نییە.' });
   const phone = phoneVerify.normalizePhone((req.body || {}).phone);
-  if (!phone) return res.status(400).json({ error: 'invalid_phone', message: 'ژمارەی مۆبایل دروست نییە. نموونە: 0750 123 4567' });
+  if (!phone) return res.status(400).json({ error: 'invalid_phone', message: phoneVerify.INVALID_PHONE_MSG });
   if (db.prepare('SELECT id FROM users WHERE phone = ? AND phone_verified_at IS NOT NULL AND id != ?').get(phone, req.user.id)) {
     return res.status(409).json({ error: 'phone_taken', message: 'ئەم ژمارەیە پێشتر بۆ هەژمارێکی تر پشتڕاستکراوەتەوە.' });
   }
@@ -285,7 +292,8 @@ router.put('/me', requireAuth, (req, res) => {
     if (phoneVerify.mode() !== 'off') {
       return res.status(400).json({ error: 'phone_needs_verification', message: 'بۆ گۆڕینی ژمارەی مۆبایل، لە پرۆفایلەکەت دوگمەی «گۆڕین» دابگرە.' });
     }
-    phone = str(body.phone, 30);
+    phone = str(body.phone, 30) ? phoneVerify.normalizePhone(str(body.phone, 30)) : null;
+    if (str(body.phone, 30) && !phone) return res.status(400).json({ error: 'invalid_phone', message: phoneVerify.INVALID_PHONE_MSG });
   }
   const address = body.address !== undefined ? str(body.address, 300) : user.address;
   db.prepare('UPDATE users SET name = ?, phone = ?, address = ? WHERE id = ?').run(name, phone, address, user.id);

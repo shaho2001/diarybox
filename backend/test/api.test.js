@@ -42,7 +42,7 @@ async function call(method, p, { token, body, form } = {}) {
 }
 
 async function register(name, email, password = 'password123') {
-  const r = await call('POST', '/auth/register', { body: { name, email, password, phone: '0750' } });
+  const r = await call('POST', '/auth/register', { body: { name, email, password, phone: '0750 123 4567' } });
   assert.equal(r.status, 201, JSON.stringify(r.data));
   return r.data;
 }

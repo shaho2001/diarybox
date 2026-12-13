@@ -412,7 +412,7 @@ async function verifyPhoneCode() {
 /* ---------- profile: the phone line ---------- */
 function profilePhoneField(p) {
   if (!phoneVerificationOn()) {
-    return `<label class="field" for="pf-phone">ژمارەی مۆبایل</label><input type="tel" id="pf-phone" maxlength="30" value="${escapeHtml(p.phone || '')}">`;
+    return `<label class="field" for="pf-phone">ژمارەی مۆبایل</label><input type="tel" id="pf-phone" dir="ltr" inputmode="tel" maxlength="20" placeholder="0750 123 4567" value="${escapeHtml(prettyPhone(p.phone) || '')}">`;
   }
   return `
     <label class="field">ژمارەی مۆبایل</label>

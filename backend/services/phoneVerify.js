@@ -23,8 +23,9 @@ function mode() {
 }
 
 /**
- * Normalises a phone number to E.164 (+9647XXXXXXXXX). Accepts Iraqi local numbers (07XX XXX XXXX),
- * 9647…, 009647… and any +<country><number>. Returns null when it cannot be a real number.
+ * Normalises an Iraqi mobile number to E.164 (+9647XXXXXXXXX). Accepts 07XX XXX XXXX, 7XX XXX XXXX,
+ * 9647…, +9647… and 009647…. Only Iraqi mobiles (Korek, Asiacell, Zain, …: 074–079) are accepted;
+ * anything else returns null.
  */
 function normalizePhone(input) {
   if (typeof input !== 'string') return null;
@@ -35,9 +36,8 @@ function normalizePhone(input) {
   if (/^07\d{9}$/.test(s)) s = '+964' + s.slice(1);          // 0750 123 4567
   else if (/^7\d{9}$/.test(s)) s = '+964' + s;               // 750 123 4567
   else if (/^9647\d{9}$/.test(s)) s = '+' + s;               // 9647501234567
-  if (!/^\+[1-9]\d{7,14}$/.test(s)) return null;
-  if (s.startsWith('+964') && !/^\+9647\d{9}$/.test(s)) return null; // Iraqi mobiles are +964 7XX XXX XXXX
-  return s;
+  return /^\+9647[4-9]\d{8}$/.test(s) ? s : null; // Iraqi mobiles: +964 7[4-9]X XXX XXXX
+
 }
 
 function hashCode(userId, phone, code) {
@@ -77,6 +77,8 @@ async function sendWhatsApp(phone, code) {
   } finally { clearTimeout(t); }
 }
 
+const INVALID_PHONE_MSG = 'تەنها ژمارەی مۆبایلی عێراق قبووڵ دەکرێت (+964). نموونە: 0750 123 4567';
+
 class PhoneError extends Error {
   constructor(code, message, status = 400, extra = {}) { super(message); this.code = code; this.status = status; this.extra = extra; }
 }
@@ -84,7 +86,7 @@ class PhoneError extends Error {
 /** Starts verification: stores a hashed code and sends it. Returns { mode, phone, devCode? }. */
 async function startVerification(user, rawPhone) {
   const phone = normalizePhone(rawPhone);
-  if (!phone) throw new PhoneError('invalid_phone', 'ژمارەی مۆبایل دروست نییە. نموونە: 0750 123 4567');
+  if (!phone) throw new PhoneError('invalid_phone', INVALID_PHONE_MSG);
   const taken = db.prepare('SELECT id FROM users WHERE phone = ? AND phone_verified_at IS NOT NULL AND id != ?').get(phone, user.id);
   if (taken) throw new PhoneError('phone_taken', 'ئەم ژمارەیە پێشتر بۆ هەژمارێکی تر پشتڕاستکراوەتەوە.', 409);
 
@@ -152,6 +154,14 @@ function confirmVerification(user, rawCode) {
   return p.phone;
 }
 
+const OFFERS_NEED_VERIFIED_MSG = 'بۆ بەکارهێنانی ئۆفەر و داشکاندنەکان، سەرەتا ژمارەی مۆبایلەکەت پشتڕاست بکەرەوە (پڕۆفایل ← پشتڕاستکردنەوە).';
+/** Offers (the daily game and its discount codes) are only for accounts with a verified phone.
+ *  With verification switched off there is nothing to verify, so a phone number is enough. */
+function canUseOffers(u) {
+  if (!u) return false;
+  return mode() === 'off' ? !!u.phone : !!u.phone_verified_at;
+}
+
 /** True while this account still has to go through the phone step. */
 function needsPhone(u) {
   if (!u) return false;
@@ -159,4 +169,4 @@ function needsPhone(u) {
   return m === 'off' || m === 'telegram' ? !u.phone : !u.phone_verified_at;
 }
 
-module.exports = { mode, normalizePhone, startVerification, confirmVerification, needsPhone, PhoneError };
+module.exports = { INVALID_PHONE_MSG, OFFERS_NEED_VERIFIED_MSG, canUseOffers, mode, normalizePhone, startVerification, confirmVerification, needsPhone, PhoneError };

@@ -171,6 +171,17 @@ function avatarHtml(path, size = 28) {
     : `<span class="avatar avatar-empty" style="width:${size}px; height:${size}px; font-size:${Math.round(size * 0.5)}px;">👤</span>`;
 }
 
+/** A person's photo or name. For an admin it opens that person's profile; for anyone else it is plain. */
+function profileLink(userId, inner) {
+  if (!userId || !state.user || state.user.role !== 'admin') return inner;
+  const id = escapeHtml(userId);
+  return `<span class="user-link" role="button" tabindex="0" title="بینینی پڕۆفایل" onclick="event.stopPropagation(); openUserDetail('${id}')" onkeydown="if(event.key==='Enter'){event.stopPropagation(); openUserDetail('${id}')}">${inner}</span>`;
+}
+/** Small photo + name of a person (clickable for admins). */
+function personChip(userId, name, avatar, size = 22) {
+  return profileLink(userId, `<span class="person-chip">${avatarHtml(avatar, size)}<b>${escapeHtml(name || '')}</b></span>`);
+}
+
 function giftSvg(color, size = 42) {
   return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none">
     <rect x="3" y="9" width="18" height="11" rx="1.5" fill="${color}" opacity="0.15"/>
@@ -227,8 +238,16 @@ function syncThemeColor() {
 }
 
 /* ============ nav / view ============ */
-function setView(v) {
+/* ---------- going back: the page's back button and the phone's own back button ---------- */
+const navStack = [];   // the pages before this one
+function pushNavEntry() { try { history.pushState({ db: navStack.length }, ''); } catch (e) { /* ignore */ } }
+function setView(v, opts = {}) {
   closeSheet();
+  if (!opts.back && v !== state.view && state.user) {
+    navStack.push({ view: state.view, storeId: state.storeId });
+    if (navStack.length > 40) navStack.shift();
+    pushNavEntry();
+  }
   state.view = v;
   render();
   window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -242,6 +261,29 @@ function setView(v) {
   if (v === 'builder') { refreshCart(); loadWishlist(); }
   if (v === 'profile') { loadWishlist(); loadMyCodes(); }
   if (v === 'game') { loadGameState(); loadGameHistory(); startGamePolling(); } else { stopGamePolling(); }
+}
+
+/** One step back: a quiz question, the quiz itself, or the previous page (home when there is none). */
+function goBack(fromPhone) {
+  if (state.view === 'quiz' && state.quizStep > 0) { state.quizStep--; render(); if (fromPhone) pushNavEntry(); return; }
+  if (state.view === 'quizResult') { state.view = 'quiz'; render(); if (fromPhone) pushNavEntry(); return; }
+  // let the browser step back too, so its history and ours stay in step (popstate comes back here)
+  if (!fromPhone && navStack.length && history.state && history.state.db) { history.back(); return; }
+  const prev = navStack.pop() || { view: 'home' };
+  if (prev.view === 'store' && prev.storeId && prev.storeId !== state.storeId) { state.storeId = prev.storeId; state.storePage = null; }
+  setView(prev.view === state.view && prev.view !== 'home' ? 'home' : prev.view, { back: true });
+}
+window.addEventListener('popstate', () => {
+  // the phone's back button first closes what is open on top of the page
+  const modal = document.querySelector('#modalRoot .modal-bg');
+  const sheet = document.querySelector('#sheetRoot .sheet-bg');
+  if (modal || sheet) { if (modal) closeModal(); else closeSheet(); pushNavEntry(); return; }
+  if (!state.user || state.user.needs_phone) return;
+  if (state.phoneChange) { cancelPhoneChange(); pushNavEntry(); return; }
+  goBack(true);
+});
+function backBar() {
+  return `<div class="page-back"><button type="button" class="btn ghost small" onclick="goBack()" aria-label="گەڕانەوە بۆ پەڕەی پێشوو">گەڕانەوە</button></div>`;
 }
 
 function render() {
@@ -286,6 +328,7 @@ function render() {
     case 'myStore': html = renderMyStore(); break;
     default: html = renderHome();
   }
+  if (state.view !== 'home') html = backBar() + html;   // every page but the first one has a way back
   const key = `${state.view}`;
   const changed = state._renderedKey !== key;
   state._renderedKey = key;
@@ -309,6 +352,7 @@ function setHtml(el, html) {
 const morphTpl = document.createElement('template');
 function morphHtml(container, html) {
   morphTpl.innerHTML = html;
+  if (typeof iconizeTree === 'function') iconizeTree(morphTpl.content);   // same shape as the live buttons (btnicons.js)
   morphChildren(container, morphTpl.content);
 }
 function nodeKey(n) { return n.nodeType === 1 ? (n.getAttribute('data-key') || n.id || null) : null; }
@@ -477,7 +521,7 @@ function inputIconField({ id, type, icon, placeholder, withToggle }) {
   const value = prev ? prev.value : '';
   return `<div class="input-icon-wrap">
     <span class="input-icon">${AUTH_ICONS[icon]}</span>
-    <input type="${t}" id="${id}" placeholder="${placeholder}" aria-label="${placeholder}" autocomplete="${autocomplete}" value="${escapeHtml(value)}"
+    <input type="${t}" id="${id}"${type === 'email' || type === 'password' ? ' dir="ltr" class="ltr-field"' : ''} placeholder="${placeholder}" aria-label="${placeholder}" autocomplete="${autocomplete}" value="${escapeHtml(value)}"
       onkeydown="if(event.key==='Enter'){ ${state.authMode === 'login' ? 'doLogin()' : 'doRegister()'} }">
     ${withToggle ? `<span class="input-icon input-icon-toggle" role="button" aria-label="پیشاندانی وشەی نهێنی" onclick="toggleShowPassword()">${AUTH_ICONS[state.showPassword ? 'eyeOff' : 'eye']}</span>` : ''}
   </div>`;
@@ -572,6 +616,7 @@ function finishLogin(data) {
 }
 
 function logout(expired = false) {
+  navStack.length = 0;
   try { localStorage.removeItem(BOOT_CACHE); localStorage.removeItem(FEED_CACHE); } catch (e) { /* ignore */ }
   stopNotifPolling();
   stopGamePolling();
@@ -811,7 +856,7 @@ function quizNext() {
   else { computeQuizResults(); state.view = 'quizResult'; }
   render();
 }
-function quizBack() { if (state.quizStep > 0) { state.quizStep--; render(); } else setView('home'); }
+function quizBack() { goBack(); }
 
 function computeQuizResults() {
   const a = state.quizAnswers;
@@ -1089,7 +1134,7 @@ async function openRecipientModal(order) {
         <div class="row-between" style="margin:0;"><span>📍 ناردن بۆ</span><b>${escapeHtml(state.user.address || 'ناونیشانی پڕۆفایلەکەت')}</b></div>
         ${!state.user.phone ? `<div class="meta" style="color:var(--seal);">⚠️ ژمارەی مۆبایلت لە پڕۆفایل دانەناوە — تیمەکەمان پێویستی پێیەتی بۆ پەیوەندی.</div>` : ''}
       </div>
-      ${myUnusedDiscount ? `
+      ${myUnusedDiscount && offersLocked() ? offerLockHtml(`داشکاندنی ${Number(myUnusedDiscount.percent)}٪`) : myUnusedDiscount ? `
         <div class="toggle-line" onclick="toggleDiscountUse()"><div class="switch" id="discountSwitch"></div><span>🎉 داشکاندنی ${Number(myUnusedDiscount.percent)}٪ی یاریی ڕۆژانەم هەیە${myUnusedDiscount.store ? ` (لەسەر کاڵاکانی ${escapeHtml(myUnusedDiscount.store.name)})` : ''} — بەکاری بهێنم؟</span></div>` : ''}
       ${storeOnlyCode ? `<div class="meta" style="margin-top:12px;">🎁 کۆدی داشکاندنی ${Number(storeOnlyCode.percent)}٪ت هەیە، بەڵام تەنها لەسەر کاڵاکانی فرۆشگای <a href="javascript:void 0" onclick="closeModal(); openStore('${escapeHtml(storeOnlyCode.store.id)}')">${escapeHtml(storeOnlyCode.store.name)}</a> کاردەکات.</div>` : ''}
       <div class="toggle-line" onclick="toggleSendOther()"><div class="switch" id="sendOtherSwitch"></div><span>دەمەوێت ڕاستەوخۆ بۆ کەسێکی دیاری بنێرم</span></div>
@@ -1144,7 +1189,7 @@ function renderRecipientFields() {
   if (!state.sendToOther) { box.innerHTML = ''; return; }
   box.innerHTML = `
     <label class="field">ناوی وەرگر *</label><input type="text" maxlength="80" value="${escapeHtml(state.recipient.name)}" oninput="state.recipient.name=this.value">
-    <label class="field">ژمارەی مۆبایل</label><input type="tel" maxlength="30" value="${escapeHtml(state.recipient.phone)}" oninput="state.recipient.phone=this.value">
+    <label class="field">ژمارەی مۆبایل</label><input type="tel" dir="ltr" inputmode="tel" maxlength="20" placeholder="0750 123 4567" value="${escapeHtml(state.recipient.phone)}" oninput="state.recipient.phone=this.value">
     <label class="field">ناونیشان</label><input type="text" maxlength="300" value="${escapeHtml(state.recipient.address)}" oninput="state.recipient.address=this.value">`;
 }
 function closeModal() {
@@ -1170,7 +1215,7 @@ async function confirmOrder() {
   if (pendingOrder.quizSize !== undefined) form.append('quizSize', String(pendingOrder.quizSize));
   if (pendingOrder.budgetOptionId) form.append('budgetOptionId', pendingOrder.budgetOptionId);
   form.append('forOther', state.sendToOther ? 'true' : 'false');
-  if (state.useDiscount && myUnusedDiscount) form.append('discountCode', myUnusedDiscount.code);
+  if (state.useDiscount && myUnusedDiscount && !offersLocked()) form.append('discountCode', myUnusedDiscount.code);
   if (state.sendToOther) {
     form.append('recipientName', state.recipient.name);
     form.append('recipientPhone', state.recipient.phone);
@@ -1247,7 +1292,7 @@ function renderProfile() {
       <label class="field" for="pf-name">ناوی تەواو</label><input type="text" id="pf-name" maxlength="80" value="${escapeHtml(p.name)}">
       ${profilePhoneField(p)}
       <label class="field" for="pf-address">ناونیشان</label><input type="text" id="pf-address" maxlength="300" value="${escapeHtml(p.address || '')}">
-      ${p.email ? `<label class="field">ئیمەیل</label><input type="email" value="${escapeHtml(p.email)}" disabled style="opacity:.6;">` : ''}
+      ${p.email ? `<label class="field">ئیمەیل</label><input type="email" dir="ltr" class="ltr-field" value="${escapeHtml(p.email)}" disabled style="opacity:.6;">` : ''}
       ${p.linked && (p.linked.google || p.linked.facebook) ? `<div class="meta" style="margin-top:10px;">🔗 بەستراوە بە ${[p.linked.google ? 'Google' : '', p.linked.facebook ? 'Facebook' : ''].filter(Boolean).join(' و ')}</div>` : ''}
       <div style="margin-top:18px; text-align:left;"><button class="btn" onclick="saveProfile()">پاشەکەوتکردن</button></div>
     </div>
@@ -1279,8 +1324,8 @@ function renderProfile() {
 
       ${p.has_password === false ? '' : `<div class="card">
         <div class="card-title" style="margin-bottom:0;">🔒 گۆڕینی وشەی نهێنی</div>
-        <label class="field" for="pw-current">وشەی نهێنی ئێستا</label><input type="password" id="pw-current" autocomplete="current-password">
-        <label class="field" for="pw-new">وشەی نهێنی نوێ (لانیکەم ٨ پیت)</label><input type="password" id="pw-new" autocomplete="new-password">
+        <label class="field" for="pw-current">وشەی نهێنی ئێستا</label><input type="password" id="pw-current" dir="ltr" class="ltr-field" autocomplete="current-password">
+        <label class="field" for="pw-new">وشەی نهێنی نوێ (لانیکەم ٨ پیت)</label><input type="password" id="pw-new" dir="ltr" class="ltr-field" autocomplete="new-password">
         <div style="margin-top:14px; text-align:left;"><button class="btn ghost small" onclick="changePassword()">گۆڕین</button></div>
       </div>`}
     </div>
@@ -1559,12 +1604,12 @@ function renderPostCard(p) {
   return `
   <article class="post-card fb" data-key="post-${pid}">
     <div class="post-head">
-      ${avatarHtml(p.author_avatar, 42)}
+      ${profileLink(p.user_id, avatarHtml(p.author_avatar, 42))}
       <div class="post-who">
-        <b>${escapeHtml(p.author_name)}</b>
+        ${profileLink(p.user_id, `<b>${escapeHtml(p.author_name)}</b>`)}
         <span class="meta" title="${escapeHtml(fmtDateTime(p.created_at))}">${timeAgo(p.created_at)} · 🌍</span>
       </div>
-      ${canDelete ? `<button class="icon-btn small" title="سڕینەوە" aria-label="سڕینەوەی پۆست" onclick="deletePost('${pid}')">🗑️</button>` : ''}
+      ${canDelete ? `<button class="icon-btn small" title="سڕینەوە" aria-label="سڕینەوەی پۆست" onclick="deletePost('${pid}')"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9.5 7V4.5h5V7M6 7l1 13h10l1-13"/><path d="M10 11v5.5M14 11v5.5"/></svg></button>` : ''}
     </div>
     ${p.text ? `<p class="post-text">${escapeHtml(p.text)}</p>` : ''}
     ${p.image_path ? `<img src="${fileUrl(p.image_path)}" alt="" loading="lazy" class="post-img" onclick="openImage(this.src)">` : ''}
@@ -1582,8 +1627,8 @@ function renderPostCard(p) {
       <div class="post-comments">
         ${comments.length === 0 ? `<div class="meta">هێشتا کۆمێنتێک نییە — یەکەم کەس بە.</div>` : comments.map(c => `
           <div class="comment">
-            ${avatarHtml(c.author_avatar, 30)}
-            <div class="bubble"><b>${escapeHtml(c.author_name)}</b><div>${escapeHtml(c.text)}</div></div>
+            ${profileLink(c.user_id, avatarHtml(c.author_avatar, 30))}
+            <div class="bubble">${profileLink(c.user_id, `<b>${escapeHtml(c.author_name)}</b>`)}<div>${escapeHtml(c.text)}</div></div>
             <div class="comment-meta"><span>${timeAgo(c.created_at)}</span>${(state.user && (state.user.role === 'admin' || state.user.id === c.user_id)) ? `<button type="button" class="link-btn" onclick="deleteComment('${escapeHtml(c.id)}','${pid}')">سڕینەوە</button>` : ''}</div>
           </div>`).join('')}
         <div class="comment-form">
@@ -1750,7 +1795,24 @@ async function loadGameHistory() {
     if (state.view === 'game') render();
   } catch (e) { /* silent */ }
 }
+/* ---------- offers (daily game + discount codes) need a verified phone ---------- */
+function offersLocked() { return !!state.user && state.user.can_use_offers === false; }
+function offerLockHtml(what) {
+  const u = state.user || {};
+  return `
+  <div class="offer-lock">
+    <div class="offer-lock-icon">🔒</div>
+    <div style="flex:1; min-width:0;">
+      <b>${escapeHtml(what)} تەنها بۆ ئەکاونتی پشتڕاستکراوەیە</b>
+      <div class="meta">${u.phone_pending
+        ? '⏳ ژمارەکەت چاوەڕێی پەسەندکردنی ئەدمینە. دوای پەسەندکردن دەتوانیت سوودی لێ وەربگریت — یان ئێستا بە Telegram پشتڕاستی بکەرەوە.'
+        : 'بۆ بەکارهێنانی ئۆفەر و داشکاندنەکان، ژمارەی مۆبایلەکەت پشتڕاست بکەرەوە.'}</div>
+    </div>
+    <button type="button" class="btn small" onclick="closeModal(); startPhoneChange()">پشتڕاستکردنەوە</button>
+  </div>`;
+}
 async function joinGame() {
+  if (offersLocked()) { setView('game'); return; }
   try {
     await api('/game/join', { method: 'POST' });
     toast('بەشداریت کرد! چاوەڕێی دەستپێکردنی یاری بە 🎮', 'success');
@@ -1855,7 +1917,7 @@ function renderGame() {
       <div class="stat-num num" style="font-size:34px; margin-bottom:6px;" data-countdown="${escapeHtml(g.scheduled_at)}">${gameCountdownText(g.scheduled_at)}</div>
       <div class="meta" style="margin-bottom:4px;">کاتی دەستپێکردن: ${fmtDateTime(g.scheduled_at)}</div>
       <div class="meta" style="margin-bottom:16px;">${Number(g.participant_count)} کەس ئامادەن · ${Number(g.question_duration_seconds)} چرکە بۆ هەر پرسیارێک</div>
-      ${g.joined ? `<div class="empty" style="padding:14px;">✅ بەشداریت کردووە، چاوەڕێبە...</div>` : `<button class="btn" onclick="joinGame()">بەشداریکردن لە یاریەکە</button>`}
+      ${g.joined ? `<div class="empty" style="padding:14px;">✅ بەشداریت کردووە، چاوەڕێبە...</div>` : offersLocked() ? offerLockHtml('یاریی ڕۆژانە') : `<button class="btn" onclick="joinGame()">بەشداریکردن لە یاریەکە</button>`}
     </div>
     <div class="card game-rules">
       <div style="font-weight:800; margin-bottom:8px;">📜 یاساکانی یاری</div>
@@ -1874,7 +1936,7 @@ function renderGame() {
       <div class="section-title">🔴 یاری ئێستا چالاکە</div>
       <div class="card" style="max-width:420px; margin:0 auto; text-align:center;">
         ${g.current_question_idx === 0
-          ? `<p>یاریەکە دەستیپێکردووە، بەڵام هێشتا لە پرسیاری یەکەمدایە — خێرا بەشداری بکە!</p><button class="btn" onclick="joinGame()">بەشداریکردن</button>`
+          ? (offersLocked() ? offerLockHtml('یاریی ڕۆژانە') : `<p>یاریەکە دەستیپێکردووە، بەڵام هێشتا لە پرسیاری یەکەمدایە — خێرا بەشداری بکە!</p><button class="btn" onclick="joinGame()">بەشداریکردن</button>`)
           : `<p>یاریەکە تێپەڕیوە بۆ پرسیاری ${Number(g.current_question_idx) + 1}، ئیتر ناتوانیت بەشداری بکەیت.</p><div class="meta">${Number(g.alive_count)} کەس هێشتا ماونەتەوە</div>`}
       </div>`;
     }
@@ -1979,9 +2041,9 @@ function renderAdminPhones() {
     const id = escapeHtml(u.id);
     return `
     <div class="card" style="display:flex; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:10px;">
-      ${avatarHtml(u.avatar_path, 40)}
+      ${profileLink(u.id, avatarHtml(u.avatar_path, 40))}
       <div style="flex:1; min-width:180px;">
-        <div><b>${escapeHtml(u.name)}</b> <span class="meta">${escapeHtml(u.email || '')}</span></div>
+        <div>${profileLink(u.id, `<b>${escapeHtml(u.name)}</b>`)} <span class="meta">${escapeHtml(u.email || '')}</span></div>
         <div style="margin-top:4px;"><a class="num" dir="ltr" href="tel:${escapeHtml(u.phone)}" style="font-size:1.1em; font-weight:700;">${escapeHtml(prettyPhone(u.phone))}</a></div>
         <div class="meta" style="margin-top:2px;">داواکراوە: ${fmtDate(u.phone_review_at)} · ${u.orders || 0} داواکاری</div>
         ${u.taken_by ? `<div class="meta" style="color:var(--danger,#dc2626); margin-top:2px;">⚠️ ئەم ژمارەیە پێشتر بۆ «${escapeHtml(u.taken_by)}» پشتڕاستکراوەتەوە</div>` : ''}
@@ -2126,7 +2188,7 @@ function renderAdminRequests(list) {
           ${o.image_path ? `<a href="${fileUrl(o.image_path)}" target="_blank" rel="noopener"><img src="${fileUrl(o.image_path)}" alt="" class="order-thumb" loading="lazy"></a>` : ''}
           <div style="min-width:0;">
             <div style="font-weight:800;">${escapeHtml(o.title)} <span class="meta num">#${escapeHtml(o.id.slice(0, 8))}</span></div>
-            <div class="meta">👤 ${escapeHtml(o.owner_name)} · ${escapeHtml(o.owner_phone || 'بێ ژمارە')}${o.owner_phone ? (o.owner_phone_verified ? ' <span title="ژمارەکە پشتڕاستکراوەتەوە" style="color:var(--success,#16a34a)">✓</span>' : ' <span class="meta" title="ژمارەکە پشتڕاست نەکراوەتەوە">(پشتڕاست نەکراوە)</span>') : ''} · ${escapeHtml(o.owner_email || '')}</div>
+            <div class="meta">${personChip(o.user_id, o.owner_name, o.owner_avatar, 20)} · ${escapeHtml(o.owner_phone || 'بێ ژمارە')}${o.owner_phone ? (o.owner_phone_verified ? ' <span title="ژمارەکە پشتڕاستکراوەتەوە" style="color:var(--success,#16a34a)">✓</span>' : ' <span class="meta" title="ژمارەکە پشتڕاست نەکراوەتەوە">(پشتڕاست نەکراوە)</span>') : ''} · ${escapeHtml(o.owner_email || '')}</div>
             ${!o.for_other && o.owner_address ? `<div class="meta">📍 ${escapeHtml(o.owner_address)}</div>` : ''}
             ${o.for_other ? `<div class="meta">🎁 بۆ: ${escapeHtml(o.recipient_name || '')} · ${escapeHtml(o.recipient_phone || '')} · ${escapeHtml(o.recipient_address || '')}</div>` : ''}
             <div class="meta">${o.original_price ? `<s class="num">${money(o.original_price)}</s> ` : ''}<span class="num" style="font-weight:700; color:var(--green);">${money(o.price)}</span>${o.discount_code ? ` · 🎟️ ${escapeHtml(o.discount_code)}` : ''} · ${fmtDateTime(o.created_at)} · ${o.type === 'quiz' ? 'پرسیار' : 'بۆکسی تایبەت'}</div>
@@ -2190,7 +2252,7 @@ function renderAdminUsers() {
       const id = escapeHtml(u.id);
       const isMe = state.user && u.id === state.user.id;
       return `<tr>
-      <td><span style="display:inline-flex; align-items:center; gap:8px;">${avatarHtml(u.avatar_path, 26)} ${escapeHtml(u.name)}</span></td>
+      <td>${personChip(u.id, u.name, u.avatar_path, 26)}</td>
       <td>${escapeHtml(u.email)}</td>
       <td class="num">${escapeHtml(u.phone || '-')}${u.phone ? (u.phone_verified ? ' <span title="پشتڕاستکراوەتەوە" style="color:var(--success,#16a34a)">✓</span>' : u.phone_pending ? ' <span class="meta" title="چاوەڕێی پەسەندکردنی ئەدمینە">⏳</span>' : '') : ''}</td>
       <td class="num" style="white-space:nowrap;">${fmtDate(u.created_at)}</td>
@@ -2236,6 +2298,8 @@ async function deleteUserConfirm(id) {
   } catch (e) { toast(e.message, 'error'); }
 }
 async function openUserDetail(id) {
+  if (!state.user || state.user.role !== 'admin') return;   // profiles are for admins only
+  closeSheet();
   try {
     const data = await api(`/admin/users/${encodeURIComponent(id)}`);
     state.adminUserDetail = data;
@@ -2246,27 +2310,67 @@ function closeUserDetail() { state.adminUserDetail = null; closeModal(); }
 function renderUserDetailModal() {
   const d = state.adminUserDetail;
   if (!d) return '';
+  const u = d.user;
   const spent = d.orders.filter(o => o.status === 'approved').reduce((s, o) => s + o.price, 0);
+  const phone = u.phone
+    ? `<a class="num" dir="ltr" href="tel:${escapeHtml(u.phone)}">${escapeHtml(prettyPhone(u.phone))}</a> ${u.phone_verified ? '<span class="badge approved">✓ پشتڕاستکراوە</span>' : u.phone_pending ? '<span class="badge pending">⏳ چاوەڕێی پەسەندکردن</span>' : '<span class="badge pending">پشتڕاست نەکراوە</span>'}`
+    : '<span class="meta">بێ ژمارە</span>';
+  const STORE_ST = { pending: 'چاوەڕوان', approved: 'چالاک', rejected: 'ڕەتکراوە', suspended: 'ڕاگیراو' };
   return `
   <div class="modal-bg" onclick="if(event.target===this) closeUserDetail()">
-    <div class="modal" role="dialog" aria-modal="true" style="max-width:560px;">
-      <div style="display:flex; align-items:center; gap:12px;">
-        ${avatarHtml(d.user.avatar_path, 48)}
-        <div><div class="section-title" style="font-size:18px; margin:0;">${escapeHtml(d.user.name)}</div>
-        <div class="meta">ئەندام لە ${fmtDate(d.user.created_at)} · کۆی کڕین: <span class="num">${money(spent)}</span></div></div>
+    <div class="modal" role="dialog" aria-modal="true" aria-label="پڕۆفایلی ${escapeHtml(u.name)}" style="max-width:560px;">
+      <div class="up-head">
+        ${u.avatar_path ? `<a href="${fileUrl(u.avatar_path)}" target="_blank" rel="noopener">${avatarHtml(u.avatar_path, 72)}</a>` : avatarHtml(null, 72)}
+        <div style="min-width:0;">
+          <div class="section-title" style="font-size:19px; margin:0;">${escapeHtml(u.name)}</div>
+          <div class="meta" style="margin:2px 0 0;">ئەندام لە ${fmtDate(u.created_at)}</div>
+          <div class="up-badges">
+            <span class="badge ${u.role === 'admin' ? 'approved' : 'pending'}">${u.role === 'admin' ? '🛡 ئەدمین' : 'کڕیار'}</span>
+            ${u.blocked ? '<span class="badge rejected">⛔ بلۆککراوە</span>' : '<span class="badge approved">چالاک</span>'}
+            ${u.google ? '<span class="badge pending">Google</span>' : ''}
+            ${d.store ? `<span class="badge pending">🏪 خاوەن فرۆشگا</span>` : ''}
+          </div>
+        </div>
       </div>
-      <div class="section-sub" style="margin-top:10px;">${escapeHtml(d.user.email)} · ${escapeHtml(d.user.phone || 'بێ ژمارە')} · ${escapeHtml(d.user.address || 'بێ ناونیشان')}</div>
-      <div class="section-title" style="font-size:14px; margin-top:14px;">داواکاریەکان (${d.orders.length})</div>
-      ${d.orders.length === 0 ? `<div class="meta">هیچ داواکاریەک نییە.</div>` : d.orders.map(o => `
+      <div class="up-grid">
+        <div><b class="num">${d.orders.length}</b><span>داواکاری</span></div>
+        <div><b class="num">${money(spent).replace(' د.ع', '')}</b><span>کۆی کڕین (د.ع)</span></div>
+        <div><b class="num">${Number(d.postCount || 0)}</b><span>پۆست</span></div>
+        <div><b class="num">${Number(d.gamesWon || 0)}</b><span>یاریی بردووە</span></div>
+      </div>
+      <div class="up-info">
+        <div><span>📧 ئیمەیل</span><span dir="ltr" style="overflow:hidden; text-overflow:ellipsis;">${u.email ? `<a href="mailto:${escapeHtml(u.email)}">${escapeHtml(u.email)}</a>` : '—'}</span></div>
+        <div><span>📱 مۆبایل</span><span>${phone}</span></div>
+        <div><span>📍 ناونیشان</span><span>${escapeHtml(u.address || '—')}</span></div>
+        ${d.store ? `<div><span>🏪 فرۆشگا</span><span style="display:inline-flex; align-items:center; gap:6px;">${escapeHtml(d.store.name)} <span class="badge ${d.store.status === 'approved' ? 'approved' : d.store.status === 'pending' ? 'pending' : 'rejected'}">${STORE_ST[d.store.status] || d.store.status}</span>${d.store.status === 'approved' ? `<button type="button" class="link-btn" onclick="closeUserDetail(); openStore('${escapeHtml(d.store.id)}')">بینین</button>` : ''}</span></div>` : ''}
+      </div>
+      <div class="up-sec">داواکاریەکان (${d.orders.length})</div>
+      ${d.orders.length === 0 ? `<div class="meta">هیچ داواکاریەک نییە.</div>` : d.orders.slice(0, 8).map(o => `
         <div class="meta" style="margin-bottom:6px;">• ${escapeHtml(o.title)} — <span class="num">${money(o.price)}</span> — ${fmtDate(o.created_at)} ${statusBadge(o.status)}</div>
       `).join('')}
-      <div class="section-title" style="font-size:14px; margin-top:14px;">دڵخوازەکان (${d.wishlist.length})</div>
+      <div class="up-sec">دوایین پۆستەکان (${Number(d.postCount || 0)})</div>
+      ${!d.posts || d.posts.length === 0 ? `<div class="meta">هیچ پۆستێکی نییە.</div>` : d.posts.map(p => `
+        <div class="up-post">${p.image_path ? `<img src="${fileUrl(p.image_path)}" alt="" loading="lazy">` : ''}<span class="t">${escapeHtml(p.text || '🖼️ وێنە')}</span><span class="meta" style="margin:0; white-space:nowrap;">${timeAgo(p.created_at)}</span></div>
+      `).join('')}
+      <div class="up-sec">دڵخوازەکان (${d.wishlist.length})</div>
       ${d.wishlist.length === 0 ? `<div class="meta">هیچ شتێکی دڵخواز نییە.</div>` : d.wishlist.map(w => `
         <div class="meta" style="margin-bottom:6px;">🎁 ${escapeHtml(w.name)} — ${escapeHtml(w.price_label)} د.ع</div>
       `).join('')}
-      <div style="text-align:left; margin-top:16px;"><button class="btn ghost small" onclick="closeUserDetail()">داخستن</button></div>
+      <div style="display:flex; gap:8px; justify-content:flex-end; flex-wrap:wrap; margin-top:18px;">
+        ${u.role !== 'admin' ? `<button class="btn ${u.blocked ? '' : 'seal'} small" onclick="toggleUserBlockFromProfile('${escapeHtml(u.id)}', ${u.blocked ? 'false' : 'true'})">${u.blocked ? 'کردنەوە' : 'بلۆک'}</button>` : ''}
+        <button class="btn ghost small" onclick="closeUserDetail()">داخستن</button>
+      </div>
     </div>
   </div>`;
+}
+async function toggleUserBlockFromProfile(id, blocked) {
+  if (blocked && !confirm('دڵنیایت لە بلۆککردنی ئەم بەکارهێنەرە؟')) return;
+  try {
+    await api(`/admin/users/${encodeURIComponent(id)}/block`, { method: 'PATCH', body: { blocked } });
+    toast(blocked ? 'بەکارهێنەر بلۆککرا' : 'بلۆککردن لابرا');
+    openUserDetail(id);
+    if (state.view === 'admin') loadAdminData();
+  } catch (e) { toast(e.message, 'error'); }
 }
 
 /* ---------- admin: shared helpers ---------- */
@@ -3026,35 +3130,99 @@ async function bootstrap() {
   }
 }
 
+/* ---------- welcome screen (index.html #splash): stays until fresh data is in ---------- */
+const wait = ms => new Promise(r => setTimeout(r, ms));
+const splash = { shownAt: performance.now(), timers: [] };
+function splashText(sub, title) {
+  const s = document.getElementById('spSub'), t = document.getElementById('spTitle');
+  if (s && sub) { s.style.opacity = 0; setTimeout(() => { s.textContent = sub; s.style.opacity = ''; }, 250); }
+  if (t && title) t.textContent = title;
+}
+/** The longer a sleeping server takes to wake, the more reassuring the line under the welcome. */
+function splashMessages() {
+  splash.timers.forEach(clearTimeout);
+  splash.timers = [
+    setTimeout(() => splashText('ئامادەکردنی دیارییەکانت... 🎀'), 3500),
+    setTimeout(() => splashText('کەمێکی تر... هەموو شتێک بۆ تۆ ئامادە دەکەین ✨'), 11000),
+    setTimeout(() => splashText('سوپاس بۆ چاوەڕێکردنت، خەریکە تەواو دەبێت 💜'), 25000),
+  ];
+}
+function showSplash() {
+  const el = document.getElementById('splash');
+  if (!el) return;
+  const name = state.user && state.user.name ? String(state.user.name).split(' ')[0] : '';
+  splashText(null, name ? `بەخێربێیتەوە، ${name}! 💜` : 'بەخێربێیت بۆ دیاری بۆکس 🎁');
+  const sub = document.getElementById('spSub'); if (sub) sub.textContent = 'نوێکردنەوەی هەموو شتێک بۆت... 🔄';
+  el.classList.remove('hide');
+  splash.shownAt = performance.now();
+  splashMessages();
+}
+async function hideSplash() {
+  const el = document.getElementById('splash');
+  if (!el || el.classList.contains('hide')) return;
+  const shown = performance.now() - splash.shownAt;
+  if (shown < 1100) await wait(1100 - shown);   // long enough to read the welcome, never a flash
+  splash.timers.forEach(clearTimeout);
+  el.classList.add('hide');
+}
+
+/** Fresh account, catalog and (on the home page) posts. A waking server is given time; returns false if offline. */
+async function loadFreshData() {
+  const t0 = Date.now();
+  let ok = await bootstrap();
+  while (!ok && Date.now() - t0 < 45000) { await wait(2500); ok = await bootstrap(); }
+  if (!ok) return false;
+  await Promise.all([
+    state.user && state.view === 'home' ? Promise.race([loadFeed(), wait(20000)]) : null,
+    Promise.race([loadGameState(), wait(8000)]),
+  ]);
+  return true;
+}
+
 (async function init() {
   document.documentElement.setAttribute('data-theme', state.theme);
+  splashMessages();
   // stores.js / auth.js load after this file: wait until every script has run.
   if (document.readyState === 'loading') await new Promise(r => document.addEventListener('DOMContentLoaded', r, { once: true }));
   const cached = readCache(BOOT_CACHE);
-  if (cached && (cached.user || !state.token)) {
-    applyBootData(state.token ? cached : { ...cached, user: null });
-    const feed = state.token && readCache(FEED_CACHE);
-    if (feed && Array.isArray(feed.posts) && !state.feedPosts.length) { state.feedPosts = feed.posts; state.feedHasMore = !!feed.hasMore; state.feedLoaded = true; }
-    state.booting = false;
-    render();                              // the app is on screen now
-    bootstrap().then(ok => { if (ok) render(); });
-  } else {
-    render(); // boot spinner (first visit only)
-    if (!(await bootstrap())) await Promise.all([tryRestoreSession(), loadCatalog(), loadProviders()]);
-    state.booting = false;
-    render();
+  const fresh = await loadFreshData();
+  if (!fresh) {
+    // offline: what the app knew last time is better than nothing
+    if (cached && (cached.user || !state.token)) {
+      applyBootData(state.token ? cached : { ...cached, user: null });
+      const feed = state.token && readCache(FEED_CACHE);
+      if (feed && Array.isArray(feed.posts) && !state.feedPosts.length) { state.feedPosts = feed.posts; state.feedHasMore = !!feed.hasMore; state.feedLoaded = true; }
+    } else {
+      await Promise.all([tryRestoreSession(), loadCatalog(), loadProviders()]);
+    }
+    toast('پەیوەندی بە سێرڤەرەوە نەکرا. تکایە ئینتەرنێتەکەت بپشکنە.', 'error');
   }
-  if (state.user && state.view === 'home') loadFeed();
-  if (state.user) { if (!cached) refreshUnreadCount(); startNotifPolling(); loadWishlist(); }
+  state.booting = false;
+  render();
+  hideSplash();
+  if (state.user) { startNotifPolling(); loadWishlist(); }
   handlePaymentReturn();
   setupPwa();
-  loadGameState();
   // Keep the home banner fresh, and tick any visible countdowns every second.
   setInterval(() => { if (state.view === 'home' && !document.hidden) loadGameState(); }, 15000);
   setInterval(updateGameCountdowns, 1000);
-  // Catch up immediately when the tab becomes visible again.
-  document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && state.user) { refreshUnreadCount(); loadGameState(); }
+  // Catch up when the tab becomes visible again. After a long break everything is reloaded behind the
+  // welcome screen, so nobody sees old data being replaced.
+  let hiddenAt = 0;
+  document.addEventListener('visibilitychange', async () => {
+    if (document.hidden) { hiddenAt = Date.now(); return; }
+    if (hiddenAt && Date.now() - hiddenAt > 10 * 60 * 1000 && !document.querySelector('.modal-bg') && !(state.user && (state.user.needs_phone || state.phoneChange))) {
+      hiddenAt = 0;
+      let done = false;
+      const slow = setTimeout(() => { if (!done) showSplash(); }, 350);   // a quick refresh needs no splash
+      await loadFreshData();
+      done = true; clearTimeout(slow);
+      render();
+      hideSplash();
+      return;
+    }
+    hiddenAt = 0;
+    if (state.user) { refreshUnreadCount(); loadGameState(); }
   });
 })();
 
